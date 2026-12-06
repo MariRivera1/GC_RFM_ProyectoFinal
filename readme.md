@@ -1,9 +1,9 @@
-# Umbral de Cenizas: El Juicio de la Mente (Proyecto Final GC)
+# Umbral de Cenizas: El Juicio final (Proyecto Final GC)
 
 Videojuego interactivo de terror psicológico y aventura educativa con cinemática, cámaras dinámicas, estructuras de datos y villano basado en modelo facial 3D.
 
 ## Estructura del Repositorio
-- `src/`: Código fuente (`.c`, `.cpp`, `.h`).
+- `src/`: Código fuente.
 - `assets/`: Texturas, modelos y recursos.
 - `doc/`: Documento final en PDF y diagramas de arquitectura.
 - `bin/`: Scripts y archivos de compilación.
