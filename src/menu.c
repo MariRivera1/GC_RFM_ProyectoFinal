@@ -1,8 +1,19 @@
 #include "raylib.h"
 #include <stdio.h>
+#include <stdlib.h>
 
+int __stdcall SetEnvironmentVariableA(const char *lpName, const char *lpValue);
 int EjecutarCinematica(int ancho,int alto,int audioCargado,Music audioCine);
-int EjecutarJuego(int ancho,int alto);
+
+int EjecutarJuego(int ancho,int alto){
+    (void)ancho; (void)alto;
+    SetEnvironmentVariableA("PATH", "C:\\Users\\river\\Documents\\Estructura\\Graficacion");
+    int estado=system("build\\sala_gl.exe");
+    if(estado!=0){
+        printf("No se pudo abrir build\\sala_gl.exe. Compilalo primero.\n");
+    }
+    return 0;
+}
 
 static int rutasMenu(const char *relativa,char *out,size_t tamOut){
     const char *bases[]={"","GC_RFM_ProyectoFinal/","../","../../GC_RFM_ProyectoFinal/"};
