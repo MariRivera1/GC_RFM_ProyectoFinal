@@ -9,6 +9,57 @@ static float camX=0.0f, camY=1.45f, camZ=3.2f;
 static float giroY=0.0f, giroX=0.0f;
 static float tamSala=6.4f;
 static int viendoEspejo=0, anchoVentana=1024, altoVentana=640;
+static int zonaActual=1;
+static int mousePresionado=0, prevMouseX=0, prevMouseY=0;
+
+static void material(float ar, float ag, float ab, float dr, float dg, float db, float sr, float sg, float sb, float brillo);
+static void caja(float x, float y, float z, float ancho, float alto, float prof);
+static void flama(float x, float y, float z);
+static void espejo(float cx, float cy, float cz);
+
+
+//Estructura COLA  para mostrar avisos y pistas en orden
+#define MAX_COLA 5
+typedef struct{
+    char mensajes[MAX_COLA][100];
+    int frente, final, total;
+}ColaAvisos;
+
+static ColaAvisos colaAvisos={{""}, 0, -1, 0};
+
+static void encolarAviso(const char *texto){
+    if(colaAvisos.total<MAX_COLA){
+        colaAvisos.final=(colaAvisos.final+1)%MAX_COLA;
+        int i=0;
+        while(texto[i]!='\0' && i<99){ colaAvisos.mensajes[colaAvisos.final][i]=texto[i]; i++; }
+        colaAvisos.mensajes[colaAvisos.final][i]='\0';
+        colaAvisos.total++;
+    }
+}
+
+static void desencolarAviso(void){
+    if(colaAvisos.total>0){
+        colaAvisos.frente=(colaAvisos.frente+1)%MAX_COLA;
+        colaAvisos.total--;
+    }
+}
+
+//Estructura PILA para guardar las zonas o pasos recorridos
+#define MAX_PILA 10
+typedef struct{
+    int datos[MAX_PILA];
+    int tope;
+}PilaPasos;
+
+static PilaPasos pilaZonas={{0}, -1};
+
+static void apilarZona(int zona){
+    if(pilaZonas.tope<MAX_PILA-1){
+        pilaZonas.tope++;
+        pilaZonas.datos[pilaZonas.tope]=zona;
+    }
+}
+
 
 //Luz principal
 const GLfloat light_position[]={2.2f, 2.5f, 3.2f, 1.0f}; // posicion X, Y, Z
@@ -161,6 +212,31 @@ static void mosaicoPiso(float limite){
     }
 }
 
+//Matriz  del pasillo y cuarto oscuro (0=piso libre, 1=muro)
+static int matrizOscura[6][5]={
+    {1, 1, 0, 1, 1},
+    {1, 0, 0, 0, 1},
+    {1, 0, 0, 0, 1},
+    {1, 1, 0, 1, 1},
+    {1, 1, 0, 1, 1},
+    {1, 1, 0, 1, 1}
+};
+
+
+
+//Dibuja el piso del pasillo y cuarto oscuro usando la matriz
+static void pisoCuartoOscuro(void){
+    float tamBloque=1.8f;
+    for(int fila=0; fila<6; fila++){
+        for(int col=0; col<5; col++){
+            float x=(col-2)*tamBloque;
+            float z=(fila-5)*tamBloque;
+            material(0.14f, 0.12f, 0.18f, 0.24f, 0.20f, 0.30f, 0.05f, 0.05f, 0.06f, 8.0f);
+            caja(x, -0.025f, z, tamBloque-0.02f, 0.05f, tamBloque-0.02f);
+        }
+    }
+}
+
 //cortina cerrada
 static void cortina(float xMuro, float zCentro){
     material(0.18f, 0.16f, 0.22f, 0.32f, 0.29f, 0.38f, 0.20f, 0.18f, 0.24f, 18.0f);
@@ -225,6 +301,32 @@ static void flama(float x, float y, float z){
     glutSolidSphere(0.032f, 10, 10); 
     glPopMatrix();
     glEnable(GL_LIGHTING);
+}
+
+//Dibuja el pasillo y cuarto oscuro (piso, muros de matrizOscura y espejo al fondo)
+static void cuartoOscuro(void){
+    float tamBloque=1.8f;
+    for(int fila=0; fila<6; fila++){
+        for(int col=0; col<5; col++){
+            float x=(col-2)*tamBloque;
+            float z=(fila-5)*tamBloque;
+
+            //Piso oscuro y techo
+            material(0.14f, 0.12f, 0.18f, 0.24f, 0.20f, 0.30f, 0.05f, 0.05f, 0.06f, 8.0f);
+            caja(x, -0.025f, z, tamBloque-0.02f, 0.05f, tamBloque-0.02f);
+            caja(x, 3.225f, z, tamBloque, 0.05f, tamBloque);
+
+            //Si hay un 1 en la matriz, levanta un muro
+            if(matrizOscura[fila][col]==1){
+                material(0.18f, 0.15f, 0.22f, 0.30f, 0.26f, 0.36f, 0.04f, 0.04f, 0.06f, 8.0f);
+                caja(x, 1.60f, z, tamBloque, 3.20f, tamBloque);
+            }
+        }
+    }
+    //Reutilizando el espejo y las velas al fondo del cuarto oscuro
+    flama(-0.48f, 1.25f, -8.35f);
+    flama(0.48f, 1.25f, -8.35f);
+    espejo(0.0f, 1.95f, -8.85f);
 }
 
 //cadena
@@ -361,7 +463,9 @@ static void sala(void){
 }
 
 // escena y texto
-static void displayGL(void){
+static void display(void){
+    if(zonaActual==1) glClearColor(0.56f, 0.52f, 0.62f, 1.0f); //dia en la sala
+    else glClearColor(0.06f, 0.05f, 0.11f, 1.0f); //noche en pasillo y cuarto oscuro
     glClear (GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     glMatrixMode (GL_MODELVIEW); 
     glLoadIdentity();
@@ -375,7 +479,23 @@ static void displayGL(void){
     }
 
     glLightfv(GL_LIGHT0, GL_POSITION, light_position);
-    sala();
+    if(zonaActual==1){
+        glClearColor(0.56f, 0.52f, 0.62f, 1.0f); // dia en la sala
+        glLightfv(GL_LIGHT0, GL_AMBIENT, light_ambient);
+        glLightfv(GL_LIGHT0, GL_DIFFUSE, light_diffuse);
+        glLightfv(GL_LIGHT0, GL_POSITION, light_position);
+        sala();
+    }else{
+        GLfloat nocheAmb[]={0.16f, 0.15f, 0.24f, 1.0f};
+        GLfloat nocheDif[]={0.38f, 0.34f, 0.50f, 1.0f};
+        GLfloat luzLinterna[]={camX, camY+1.1f, camZ, 1.0f};
+        glClearColor(0.06f, 0.05f, 0.11f, 1.0f); // noche visible en pasillo y cuarto oscuro
+        glLightfv(GL_LIGHT0, GL_AMBIENT, nocheAmb);
+        glLightfv(GL_LIGHT0, GL_DIFFUSE, nocheDif);
+        glLightfv(GL_LIGHT0, GL_POSITION, luzLinterna);
+        cuartoOscuro();
+    }
+
     glMatrixMode(GL_PROJECTION); 
     glPushMatrix();
     glLoadIdentity();
@@ -385,10 +505,13 @@ static void displayGL(void){
         glDisable (GL_LIGHTING); 
         glDisable (GL_DEPTH_TEST);
 
-        glColor3f(0.85f, 0.65f, 0.12f); 
-        textodibujar(24.0f, (float)altoVentana-34.0f, "Puerta: PROHIBIDA");
-        glColor3f(0.18f, 0.16f, 0.22f); 
-        textodibujar(20.0f, 20.0f, "Flechas: Mover y girar | V: Espejo | Esc: Salir");
+        if(colaAvisos.total>0){
+            glColor3f(0.95f, 0.78f, 0.22f);
+            textodibujar(24.0f, (float)altoVentana-34.0f, colaAvisos.mensajes[colaAvisos.frente]);
+        }
+        glColor3f(0.82f, 0.80f, 0.88f);
+        textodibujar(20.0f, 20.0f, "WASD:Caminar Flechas: Mover | [P]: Cambiar cuarto | [Espacio]: Siguiente aviso | [V]: Espejo");
+        
         glEnable (GL_DEPTH_TEST); 
         glEnable(GL_LIGHTING);
         glMatrixMode(GL_PROJECTION);
@@ -408,36 +531,106 @@ static void reshapeGL(int ancho, int alto){
     gluPerspective (58.0, (double)ancho/(double)alto, 0.1, 40.0);
     glMatrixMode (GL_MODELVIEW);
 }
+// Avances
+//Verifica si una posicion (x, z) choca con un muro 1 en matrizOscura
+static int hayMuroOscuro(float x, float z){
+    float tamBloque=1.8f;
+    int col=(int)((x+tamBloque*0.5f)/tamBloque)+2;
+    int fila=(int)((z+tamBloque*0.5f)/tamBloque)+5;
+    if(fila<0 || fila>=6 || col<0 || col>=5) return 1;
+    return (matrizOscura[fila][col]==1);
+}
 
 //teclado
-static void tecladoGL(unsigned char tecla, int x, int y){
+static void keyboard(unsigned char tecla, int x, int y){
     (void)x; (void)y;
     float angY=giroY*(PI/180.0f), dirX=-sinf(angY), dirZ=-cosf(angY), ladoX=cosf(angY), ladoZ=-sinf(angY), vel=0.16f;
+    float nuevaX=camX, nuevaZ=camZ;
+
     switch(tecla){
-        case 'w': case 'W': camX+= dirX*vel; camZ+=dirZ*vel; break;
-        case 's': case 'S': camX-= dirX*vel; camZ-=dirZ*vel; break;
-        case 'd': case 'D': camX+=ladoX*vel; camZ+=ladoZ*vel; break;
-        case 'a': case 'A': camX-=ladoX*vel; camZ-=ladoZ*vel; break;
+        case 'w': case 'W': nuevaX+=dirX*vel; nuevaZ+=dirZ*vel; break;
+        case 's': case 'S': nuevaX-=dirX*vel; nuevaZ-=dirZ*vel; break;
+        case 'd': case 'D': nuevaX+=ladoX*vel; nuevaZ+=ladoZ*vel; break;
+        case 'a': case 'A': nuevaX-=ladoX*vel; nuevaZ-=ladoZ*vel; break;
         case 'q': case 'Q': giroY+=3.5f; break;
         case 'e': case 'E': giroY-=3.5f; break;
         case 'v': case 'V': viendoEspejo=!viendoEspejo; break;
+        case 'z': case 'Z': giroX+=2.5f; if(giroX>60.0f) giroX=60.0f; break;
+        case 'x': case 'X': giroX-=2.5f; if(giroX<-60.0f) giroX=-60.0f; break;
+        case ' ': desencolarAviso(); break;
+        case 'p': case 'P':
+            if(zonaActual==1){
+                zonaActual=2; apilarZona(2);
+                camX=0.0f; camZ=-0.3f; giroY=0.0f;
+                encolarAviso("Entraste al pasillo tenebroso hacia el cuarto oscuro.");
+            }else{
+                zonaActual=1; apilarZona(1);
+                camX=0.0f; camZ=3.2f; giroY=0.0f;
+                encolarAviso("Regresaste a la sala principal.");
+            }
+            break;
         case 27: exit(0); break;
     }
-    if(camX<-tamSala+0.5f) camX= -tamSala+0.5f; if(camX>tamSala-0.5f) camX=tamSala-0.5f;
-    if(camZ<-tamSala+0.5f) camZ= -tamSala+0.5f; if(camZ>tamSala-0.5f) camZ=tamSala-0.5f;
+
+    if(zonaActual==1){
+        if(nuevaX<-tamSala+0.5f) nuevaX=-tamSala+0.5f;
+        if(nuevaX>tamSala-0.5f) nuevaX=tamSala-0.5f;
+        if(nuevaZ<-tamSala+0.5f) nuevaZ=-tamSala+0.5f;
+        if(nuevaZ>tamSala-0.5f) nuevaZ=tamSala-0.5f;
+        camX=nuevaX; camZ=nuevaZ;
+    }else{
+        if(!hayMuroOscuro(nuevaX, nuevaZ)){
+            camX=nuevaX; camZ=nuevaZ;
+        }
+    }
+    glutPostRedisplay();
+}
+// fin avances-----
+
+//Controles con flechas 
+static void specialKeys(int key, int x, int y){
+    (void)x; (void)y;
+    //Flecha der
+    if(key==GLUT_KEY_RIGHT)
+        giroY-=5.0f;
+    //Flecha izq
+    else if(key==GLUT_KEY_LEFT)
+        giroY+=5.0f;
+    //Flecha arriba
+    else if(key==GLUT_KEY_UP)
+        giroX+=5.0f;
+    //Flecha abajo
+    else if(key==GLUT_KEY_DOWN)
+        giroX-=5.0f;
+
+    if(giroX>60.0f) giroX=60.0f;
+    if(giroX<-60.0f) giroX=-60.0f;
     glutPostRedisplay();
 }
 
-//Controles con flechas
-static void especialesGL(int tecla, int x, int y){
-    (void)x; (void)y;
-    if (tecla==GLUT_KEY_LEFT) giroY+=3.5f; 
-    if(tecla==GLUT_KEY_RIGHT) giroY-=3.5f;
-    if (tecla==GLUT_KEY_UP) giroX+=2.5f; 
-    if(tecla==GLUT_KEY_DOWN) giroX-=2.5f;
-    if(giroX>60.0f) giroX=60.0f; 
-    if(giroX<-60.0f) giroX=-60.0f;
-    glutPostRedisplay();
+//de rostro a aca jeje 
+static void mouse(int boton, int estado, int x, int y){
+    if(boton==GLUT_LEFT_BUTTON){
+        if(estado==GLUT_DOWN){
+            mousePresionado=1;
+            prevMouseX=x;
+            prevMouseY=y;
+        }else{
+            mousePresionado=0;
+        }
+    }
+}
+
+static void mouseMov(int x, int y){
+    if(mousePresionado){
+        giroY-=(float)(x-prevMouseX)*0.45f;
+        giroX-=(float)(y-prevMouseY)*0.45f;
+        if(giroX>60.0f) giroX=60.0f;
+        if(giroX<-60.0f) giroX=-60.0f;
+        prevMouseX=x;
+        prevMouseY=y;
+        glutPostRedisplay();
+    }
 }
 
 int main(int argc, char **argv){
@@ -452,8 +645,15 @@ int main(int argc, char **argv){
     glLightfv(GL_LIGHT0, GL_AMBIENT, light_ambient);
     glLightfv(GL_LIGHT0, GL_DIFFUSE, light_diffuse);
     glLightfv(GL_LIGHT0, GL_SPECULAR, light_specular);
-    glutDisplayFunc(displayGL); glutReshapeFunc(reshapeGL);
-    glutKeyboardFunc(tecladoGL); glutSpecialFunc(especialesGL);
+    glutDisplayFunc(display);
+    glutReshapeFunc(reshapeGL);
+    glutKeyboardFunc(keyboard); 
+    glutSpecialFunc(specialKeys);
+    glutMouseFunc(mouse);
+    glutMotionFunc(mouseMov);
+    apilarZona(1);
+    encolarAviso("Puerta principal PROHIBIDA. Explora la sala.");
+
     glutMainLoop();
     return 0;
 }
