@@ -23,6 +23,7 @@ los puntos de la funcion aplicarExpresion. Asi mismo le pedi a la IA puntos de Z
 #define TEX_WIDTH 64
 #define TEX_HEIGHT 64
 static GLuint textura_id=0;
+static int expresionActivaEspejo=0;
 
 typedef struct{ //id, nombre y coordenadas
     int id;
@@ -975,7 +976,11 @@ void reshape(int w,int h){
     glMatrixMode(GL_MODELVIEW);
 }
 
-static int rostroVillanoListo = 0;
+static int rostroVillanoListo=0;
+void establecerExpresionVillanoEspejo(int exp) {
+    expresionActivaEspejo = exp;
+    aplicarExpresion(expresionActivaEspejo);
+}
 
 void dibujarRostroVillanoEspejo(void) {
     if (!rostroVillanoListo) {
@@ -985,8 +990,8 @@ void dibujarRostroVillanoEspejo(void) {
         cargar_textura();
         rostroVillanoListo=1;
     }
-
-    aplicarExpresion(0); // 0 = serio / base (o 2 = enojado si quieres mas expresion)
+    aplicarExpresion(expresionActivaEspejo);
+    
     calcularNormalesSuaves();
 
     glPushMatrix();
