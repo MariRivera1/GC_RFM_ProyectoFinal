@@ -10,3 +10,4 @@
 *.log
 .DS_Store
 Thumbs.dbbuild/freeglut.dll
+build/
