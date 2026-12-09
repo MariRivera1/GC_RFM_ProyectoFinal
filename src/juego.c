@@ -10,6 +10,9 @@
 #define MAX_USOS_DARKHOLD 3
 #define MAX_OPCIONES 3
 #define NUM_MONEDAS_META 4
+#define OSC_FILAS 11
+#define OSC_COLS 7
+#define OSC_TAM_BLOQUE 1.8f
 
 typedef struct{
     char mensajes[MAX_COLA][120];
@@ -86,8 +89,19 @@ static int monedasEntregar=0;
 static int papelCodigoEnInventario=0;
 static int hojaCodigoVisible=0;
 static int keypadAbierto=0;
+static int modoKeypad7003=0;
 static char codigoIngresado[8]="";
 static int puertaTraseraAbierta=0;
+
+//estado del cuarto oscuro hasta ingresar el codigo en el espejo
+static int velasEncendidas[4]={0, 0, 0, 0};
+static int totalVelas=0;
+static int velaActiva=-1;
+static int simbolosVistos[4]={0, 0, 0, 0};
+static int totalSimbolos=0;
+static int enteOscActivo=0;
+static float enteOscX=0.0f, enteOscZ=9.2f, enteOscEmerg=0.0f, enteOscFase=0.0f, enteOscAturdido=0.0f;
+static int espejoListo=0;
 
 //caja de dialogo
 static int dialogoActivo=0;
@@ -158,8 +172,8 @@ static NodoPregunta preguntaSala={
     "Que componente de OpenGL aporta luz base uniforme?",
     {
         "1. Luz ambiental (GL_AMBIENT)",
-        "2. Niebla exponencial",
-        "3. Solo color de borde"
+        "2. Luz difusa (GL_DIFFUSE)",
+        "3. Luz especular (GL_SPECULAR)"
     },
     1,
     &preguntaCortina,
@@ -167,15 +181,88 @@ static NodoPregunta preguntaSala={
     &preguntaCactus
 };
 
-//matriz del pasillo y cuarto oscuro (0=piso libre, 1=muro)
-static int matrizOscura[6][5]={
-    {1, 1, 0, 1, 1},
-    {1, 0, 0, 0, 1},
-    {1, 0, 0, 0, 1},
-    {1, 1, 0, 1, 1},
-    {1, 1, 0, 1, 1},
-    {1, 1, 0, 1, 1}
+//acertijos de las 4 velas del cuarto oscuro
+static NodoPregunta preguntasVelas[4]={
+    {
+        "VELA I",
+        "Puedo mostrarte todo, pero no hablar. Muestro tu rostro, mas no lo que eres.",
+        {
+            "1. Una fotografia",
+            "2. Un espejo",
+            "3. Una ventana"
+        },
+        2,
+        NULL, NULL, NULL
+    },
+    {
+        "VELA II - EL RECUERDO PERDIDO",
+        "Sin voz hago recordar, sin vida guardo momentos que ya no volveran.",
+        {
+            "1. Una fotografia",
+            "2. Un reloj",
+            "3. Una puerta"
+        },
+        1,
+        NULL, NULL, NULL
+    },
+    {
+        "VELA III - LA OSCURIDAD CRECIENTE",
+        "Cuanto mas de mi existe, menos ves. Sin cuerpo lleno cualquier habitacion.",
+        {
+            "1. El viento",
+            "2. El silencio",
+            "3. La oscuridad"
+        },
+        3,
+        NULL, NULL, NULL
+    },
+    {
+        "VELA IV - EL ALTAR OLVIDADO",
+        "Naci para iluminar, pero muero al cumplirlo.",
+        {
+            "1. Una estrella",
+            "2. Una lampara",
+            "3. Una vela"
+        },
+        3,
+        NULL, NULL, NULL
+    }
 };
+
+//matriz del pasillo y cuarto oscuro
+static int matrizOscura[OSC_FILAS][OSC_COLS]={
+    {1, 1, 1, 1, 1, 1, 1},
+    {1, 0, 0, 0, 0, 0, 1},
+    {1, 0, 0, 0, 0, 0, 1},
+    {1, 0, 0, 0, 0, 0, 1},
+    {1, 0, 0, 0, 0, 0, 1},
+    {1, 0, 0, 0, 0, 0, 1},
+    {1, 0, 0, 0, 0, 0, 1},
+    {1, 1, 1, 0, 1, 1, 1},
+    {1, 1, 1, 0, 1, 1, 1},
+    {1, 1, 1, 0, 1, 1, 1},
+    {1, 1, 1, 0, 1, 1, 1}
+};
+
+//posicion de las 4 velas en el cuarto oscuro
+static const float velasPos[4][2]={
+    {0.0f, 10.6f},
+    {-3.2f, 5.4f},
+    {3.2f, 5.4f},
+    {0.0f, 0.4f}
+};
+
+//simbolos 7003 (3007 al reves)
+static const float simbolosPos[4][2]={
+    {-3.6f, 2.2f},
+    {3.6f, 2.2f},
+    {-3.6f, -1.8f},
+    {3.6f, -1.8f}
+};
+static const char *simbolosEtiqueta[4]={"7", "0", "0", "3"};
+
+static const float espejoFinalX=0.0f;
+static const float espejoFinalZ=-4.2f;
 
 //luz principal y spotlight sobre el espejo
 static const GLfloat light_position[]={2.2f, 2.5f, 3.2f, 1.0f};
@@ -321,26 +408,102 @@ static void activarGrieta(int reaparecerEsperando){
     }
 }
 
-//Onda expansiva de poder rojo: aturde al ente de la grieta para darte tiempo de cruzar
+//inicia el cuarto oscuro con las 4 velas apagadas
+static void iniciarCuartoOscuro(void){
+    zonaActual=2;
+    apilarZona(2);
+    camX=0.0f;
+    camZ=12.4f;
+    giroY=0.0f;
+    giroX=0.0f;
+    espejoListo=0;
+    velaActiva=-1;
+    ultimoResultadoPregunta=0;
+    enteOscActivo=0;
+    enteOscX=0.0f;
+    enteOscZ=9.2f;
+    enteOscEmerg=0.0f;
+    enteOscFase=0.0f;
+    enteOscAturdido=0.0f;
+    totalVelas=0;
+    totalSimbolos=0;
+    for(int i=0; i<4; i++){
+        velasEncendidas[i]=0;
+        simbolosVistos[i]=0;
+    }
+    abrirDialogo("CUARTO OSCURO",
+                 "Las 4 velas estan apagadas. Acercate a una vela y pulsa [O].",
+                 "Al encender las 4 velas, ve al espejo y pulsa [O] para desbloquear.", 0);
+    encolarAviso("Cuarto oscuro: enciende las 4 velas con [O].");
+}
+
+//enciende la vela al acertar su pregunta
+static void encenderVela(int idx){
+    if(idx<0 || idx>=4 || velasEncendidas[idx]) return;
+    velasEncendidas[idx]=1;
+    totalVelas++;
+
+    if(!enteOscActivo){
+        enteOscActivo=1;
+        enteOscX=0.0f;
+        enteOscZ=9.2f;
+        enteOscEmerg=0.30f;
+    }
+
+    if(totalVelas==1){
+        shakeTimer=0.45f;
+        shakeIntensidad=0.035f;
+        abrirDialogo("1.A VELA ENCENDIDA",
+                     "El ente aparece en la oscuridad, pero aun no avanza.",
+                     "Enciende las demas velas con [O].", 0);
+        encolarAviso("1.a vela encendida: aparece el ente.");
+    }else if(totalVelas<4){
+        shakeTimer=0.45f;
+        shakeIntensidad=0.04f;
+        encolarAviso("Vela encendida: el ente avanza lento.");
+    }else{
+        shakeTimer=0.60f;
+        shakeIntensidad=0.05f;
+        abrirDialogo("4/4 VELAS ENCENDIDAS",
+                     "Las 4 velas estan encendidas. Acercate al espejo y pulsa [O].",
+                     "Ingresa el codigo en el espejo-Revisa el inventario", 0);
+        encolarAviso("4/4 velas listas! Ve al espejo y pulsa [O] para ingresar el codigo.");
+    }
+}
+
+//Onda expansiva q aturde al ente de la grieta o al ente del cuarto oscuro
 static void PoderAct(void){
     pulsoTimer=0.45f;
     radioOndaRoja=0.25f;
 
-    NodoProyectil *actual=listaProyectiles;
     int golpeados=0;
-    while(actual!=NULL){
-        if(actual->activo && actual->esEnteGrieta && zonaActual==1){
-            float dx=actual->x-camX;
-            float dz=actual->z-camZ;
-            if(sqrtf(dx*dx+dz*dz)<=6.5f){
-                actual->aturdidoTimer=4.5f;
-                golpeados++;
+    if(zonaActual==1){
+        NodoProyectil *actual=listaProyectiles;
+        while(actual!=NULL){
+            if(actual->activo && actual->esEnteGrieta){
+                float dx=actual->x-camX;
+                float dz=actual->z-camZ;
+                if(sqrtf(dx*dx+dz*dz)<=6.5f){
+                    actual->aturdidoTimer=4.5f;
+                    golpeados++;
+                }
             }
+            actual=actual->sig;
         }
-        actual=actual->sig;
-    }
-    if(golpeados>0){
-        encolarAviso("Ente aturdido, cruza la puerta.");
+        if(golpeados>0){
+            encolarAviso("Ente aturdido, cruza la puerta.");
+        }else{
+            encolarAviso("Onda roja liberada.");
+        }
+    }else if(zonaActual==2 && enteOscActivo){
+        float dx=enteOscX-camX;
+        float dz=enteOscZ-camZ;
+        if(sqrtf(dx*dx+dz*dz)<=7.5f){
+            enteOscAturdido=5.0f;
+            encolarAviso("Ente pausado con la onda roja.");
+        }else{
+            encolarAviso("Onda roja liberada.");
+        }
     }else{
         encolarAviso("Onda roja liberada.");
     }
@@ -382,6 +545,15 @@ static void DarkholEnIvent(void){
     AuraRoja=4.5f;
     ActExpEspej();
 
+    if(zonaActual==2){
+        char p2[120];
+        snprintf(p2, sizeof(p2), "Darkhold (%d/%d): clave 7003. Velas %d/4 | Simbolos %d/4.",
+                 usosDarkhold, MAX_USOS_DARKHOLD, totalVelas, totalSimbolos);
+        abrirDialogo("DARKHOLD", p2, "El espejo arde en rojo.", 1);
+        encolarAviso("El espejo arde en rojo.");
+        return;
+    }
+
     char p1[120];
     if(papelActivo==1 || !preguntaSalaResuelta){
         snprintf(p1, sizeof(p1), "Pista (%d/%d): opcion 1 (GL_AMBIENT).", usosDarkhold, MAX_USOS_DARKHOLD);
@@ -412,7 +584,7 @@ static int estaFrenteAObjeto(float objX, float objZ, float distMax){
     return ((mirX*nx + mirZ*nz)>=0.45f);
 }
 
-// cuadro inferior q solo narra la historia de como llego
+//cuadro inferior q solo narra la historia de como llego
 static void historyPregunta(int etapa){
     if(etapa==1){
         historyLista("HISTORIA I",
@@ -427,7 +599,7 @@ static void historyPregunta(int etapa){
     }else if(etapa==3){
         historyLista("HISTORIA III",
                      "Caminaste en silencio entre sombras y cenizas.",
-                     "Cada paso reavivó lo que quedo olvidado aqui.");
+                     "Cada paso reavivo lo que quedo olvidado aqui.");
         encolarAviso("La grieta sube mas. Revisa el cactus.");
     }else if(etapa==4){
         historyLista("HISTORIA IV",
@@ -554,7 +726,7 @@ static void miniPapelCodigo(float cx, float cy, float w, float h){
 }
 
 static void dibujarHUD(void){
-    float vx=24.0f, vy=(float)altoVentana-56.0f, vw=210.0f, vh=18.0f;
+    float vx=24.0f, vy=(float)altoVentana-56.0f, vw=245.0f, vh=18.0f;
     rect2D(vx-2.0f, vy-2.0f, vw+4.0f, vh+4.0f, 0.12f, 0.08f, 0.14f);
     rect2D(vx, vy, vw, vh, 0.25f, 0.08f, 0.10f);
     float ratio=(float)vidaJugador/(float)maxVidaJugador;
@@ -573,8 +745,13 @@ static void dibujarHUD(void){
     if(ratioEn<0.0f) ratioEn=0.0f;
     rect2D(vx, ey, vw*ratioEn, eh, 0.88f, 0.24f, 0.32f);
     borde(vx, ey, vw, eh, 0.92f, 0.72f, 0.76f, 1.3f);
-    char txtEn[40];
-    snprintf(txtEn, sizeof(txtEn), "EN %d | GRIETA %d/4", energiaJugador, nivelGrietaVisual);
+    char txtEn[48];
+    if(zonaActual==2){
+        snprintf(txtEn, sizeof(txtEn), "EN %d | VELAS %d/4 | %s",
+                 energiaJugador, totalVelas, espejoListo ? "CLAVE OK" : "7003");
+    }else{
+        snprintf(txtEn, sizeof(txtEn), "EN %d | GRIETA %d/4", energiaJugador, nivelGrietaVisual);
+    }
     glColor3f(1.0f, 0.94f, 0.95f);
     textodibujar(vx+8.0f, ey+1.0f, txtEn);
 
@@ -648,9 +825,15 @@ static void codeHoja(void){
     textodibujar(bx+8.0f, by+7.0f, "X");
 
     glColor3f(0.14f, 0.16f, 0.26f);
-    textodibujar(margenX+18.0f, hy+hh-78.0f, "CLAVE DEL UMBRAL");
-    glColor3f(0.75f, 0.10f, 0.16f);
-    textodibujar(margenX+36.0f, hy+hh-148.0f, "3 0 0 7");
+    if(zonaActual==2){
+        textodibujar(margenX+18.0f, hy+hh-78.0f, "REFLEJO DE CLAVE");
+        glColor3f(0.75f, 0.10f, 0.16f);
+        textodibujar(margenX+36.0f, hy+hh-148.0f, "7 0 0 3");
+    }else{
+        textodibujar(margenX+18.0f, hy+hh-78.0f, "CLAVE DEL UMBRAL");
+        glColor3f(0.75f, 0.10f, 0.16f);
+        textodibujar(margenX+36.0f, hy+hh-148.0f, "3 0 0 7");
+    }
     glColor3f(0.28f, 0.30f, 0.38f);
     textodibujar(margenX+18.0f, hy+22.0f, "[C] cerrar");
 }
@@ -693,6 +876,9 @@ static void cajaDialog(void){
 }
 
 static NodoPregunta* preguntaActiva(void){
+    if(zonaActual==2 && velaActiva>=0 && velaActiva<4){
+        return &preguntasVelas[velaActiva];
+    }
     if(papelActivo==1) return &preguntaSala;
     if(papelActivo==2) return preguntaSala.izq;
     if(papelActivo==3) return preguntaSala.der;
@@ -943,7 +1129,7 @@ static void flama(float x, float y, float z){
 
 //Espejo ardiendo en luz roja de forma continua desde el primer uso del Darkhold
 static void auraEspejo(float cx, float cy, float cz){
-    if(!auraDarkholdActiva && AuraRoja<=0.0f) return;
+    if(!auraDarkholdActiva && AuraRoja<=0.0f && !espejoListo) return;
 
     float pico=(AuraRoja>0.0f) ? (AuraRoja/4.5f) : 0.0f;
     if(pico>1.0f) pico=1.0f;
@@ -1012,7 +1198,7 @@ static void grietaNegraEnPared(void){
     glEnable(GL_LIGHTING);
 }
 
-//Ente que sale de la grieta en la sala principal (no aparece en cuarto oscuro)
+//Ente que sale de la grieta en la sala principal
 static void renderEnteGrieta(void){
     if(zonaActual!=1) return;
 
@@ -1083,27 +1269,96 @@ static void renderEnteGrieta(void){
     }
 }
 
-//Dibuja el pasillo y cuarto oscuro (sin entes)
+//ente en el cuarto oscuro (queda congelado mientras ingresas el codigo)
+static void renderEnteOscuro(void){
+    if(zonaActual!=2 || !enteOscActivo) return;
+
+    float subida=enteOscEmerg;
+    if(subida<0.2f) subida=0.2f;
+    int congelado=(keypadAbierto || enteOscAturdido>0.0f || totalVelas<2);
+    float osc=congelado ? 0.0f : sinf(enteOscFase)*0.05f;
+
+    glPushMatrix();
+        glTranslatef(enteOscX, 0.0f, enteOscZ);
+        float angMirar=atan2f(camX-enteOscX, camZ-enteOscZ)*(180.0f/PI);
+        glRotatef(angMirar, 0.0f, 1.0f, 0.0f);
+        glScalef(1.0f, subida, 1.0f);
+
+        if(enteOscAturdido>0.0f)
+            material(0.32f, 0.20f, 0.10f, 0.55f, 0.35f, 0.14f, 0.20f, 0.14f, 0.06f, 12.0f);
+        else
+            material(0.10f, 0.03f, 0.07f, 0.22f, 0.05f, 0.12f, 0.22f, 0.05f, 0.10f, 16.0f);
+        cilindro(0.0f, 0.56f, 0.0f, 0.20f, 1.08f, 14);
+
+        glPushMatrix();
+            glTranslatef(0.0f, 1.26f+osc, 0.0f);
+            glScalef(0.86f, 1.15f, 0.86f);
+            glutSolidSphere(0.18f, 14, 14);
+        glPopMatrix();
+
+        caja(-0.26f, 0.88f+osc, 0.12f, 0.10f, 0.50f, 0.10f);
+        caja(0.26f, 0.88f-osc, 0.12f, 0.10f, 0.50f, 0.10f);
+
+        glDisable(GL_LIGHTING);
+        if(enteOscAturdido>0.0f) glColor3f(1.0f, 0.78f, 0.22f);
+        else glColor3f(1.0f, 0.15f, 0.22f);
+        glPushMatrix(); glTranslatef(-0.06f, 1.28f+osc, 0.15f); glutSolidSphere(0.032f, 10, 10); glPopMatrix();
+        glPushMatrix(); glTranslatef(0.06f, 1.28f+osc, 0.15f); glutSolidSphere(0.032f, 10, 10); glPopMatrix();
+        glEnable(GL_LIGHTING);
+    glPopMatrix();
+}
+
+//Dibuja el pasillo y cuarto oscuro con las 4 velas y el espejo
 static void cuartoOscuro(void){
-    float tamBloque=1.8f;
-    for(int fila=0; fila<6; fila++){
-        for(int col=0; col<5; col++){
-            float x=(col-2)*tamBloque;
-            float z=(fila-5)*tamBloque;
+    for(int fila=0; fila<OSC_FILAS; fila++){
+        for(int col=0; col<OSC_COLS; col++){
+            float x=(col-(OSC_COLS/2))*OSC_TAM_BLOQUE;
+            float z=((OSC_FILAS-1)-fila)*OSC_TAM_BLOQUE - 3.6f;
 
             material(0.14f, 0.12f, 0.18f, 0.24f, 0.20f, 0.30f, 0.05f, 0.05f, 0.06f, 8.0f);
-            caja(x, -0.025f, z, tamBloque-0.02f, 0.05f, tamBloque-0.02f);
-            caja(x, 3.225f, z, tamBloque, 0.05f, tamBloque);
+            caja(x, -0.025f, z, OSC_TAM_BLOQUE-0.02f, 0.05f, OSC_TAM_BLOQUE-0.02f);
+            caja(x, 3.225f, z, OSC_TAM_BLOQUE, 0.05f, OSC_TAM_BLOQUE);
 
             if(matrizOscura[fila][col]==1){
                 material(0.18f, 0.15f, 0.22f, 0.30f, 0.26f, 0.36f, 0.04f, 0.04f, 0.06f, 8.0f);
-                caja(x, 1.60f, z, tamBloque, 3.20f, tamBloque);
+                caja(x, 1.60f, z, OSC_TAM_BLOQUE, 3.20f, OSC_TAM_BLOQUE);
             }
         }
     }
-    flama(-0.48f, 1.25f, -8.35f);
-    flama(0.48f, 1.25f, -8.35f);
-    espejo(0.0f, 1.95f, -8.85f);
+
+    //4 velas: inician apagadas hasta encenderlas con [O]
+    for(int i=0; i<4; i++){
+        float vx=velasPos[i][0];
+        float vz=velasPos[i][1];
+        material(0.26f, 0.20f, 0.34f, 0.46f, 0.36f, 0.58f, 0.12f, 0.10f, 0.16f, 12.0f);
+        caja(vx, 0.26f, vz, 0.42f, 0.52f, 0.42f);
+        material(0.62f, 0.54f, 0.48f, 0.90f, 0.82f, 0.74f, 0.12f, 0.12f, 0.10f, 10.0f);
+        cilindro(vx, 0.70f, vz, 0.095f, 0.38f, 14);
+        if(velasEncendidas[i]){
+            flama(vx, 0.96f, vz);
+        }
+    }
+
+    //4 pilares con simbolos 7003
+    for(int s=0; s<4; s++){
+        float sx=simbolosPos[s][0];
+        float sz=simbolosPos[s][1];
+        material(0.22f, 0.18f, 0.28f, 0.38f, 0.32f, 0.48f, 0.12f, 0.10f, 0.16f, 12.0f);
+        caja(sx, 0.65f, sz, 0.42f, 1.30f, 0.24f);
+
+        glDisable(GL_LIGHTING);
+        if(simbolosVistos[s]) glColor3f(1.0f, 0.26f, 0.36f);
+        else glColor3f(0.68f, 0.58f, 0.88f);
+        glPushMatrix();
+            glTranslatef(sx, 1.05f, sz+0.13f);
+            glutSolidSphere(0.085f, 12, 12);
+        glPopMatrix();
+        glEnable(GL_LIGHTING);
+    }
+
+    espejo(espejoFinalX, 1.95f, espejoFinalZ);
+    auraEspejo(espejoFinalX, 1.95f, espejoFinalZ);
+    renderEnteOscuro();
 }
 
 //cadena
@@ -1270,7 +1525,7 @@ static void sala(void){
 //escena y texto
 static void display(void){
     if(zonaActual==1) glClearColor(0.56f, 0.52f, 0.62f, 1.0f);
-    else glClearColor(0.06f, 0.05f, 0.11f, 1.0f);
+    else glClearColor(0.07f, 0.06f, 0.13f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
     glMatrixMode(GL_MODELVIEW); 
     glLoadIdentity();
@@ -1300,20 +1555,28 @@ static void display(void){
     glLightf(GL_LIGHT1, GL_SPOT_EXPONENT, 8.0f);
 
     if(zonaActual==1){
+        glDisable(GL_FOG);
         glClearColor(0.56f, 0.52f, 0.62f, 1.0f);
         glLightfv(GL_LIGHT0, GL_AMBIENT, light_ambient);
         glLightfv(GL_LIGHT0, GL_DIFFUSE, light_diffuse);
         glLightfv(GL_LIGHT0, GL_POSITION, light_position);
         sala();
     }else{
-        GLfloat nocheAmb[]={0.16f, 0.15f, 0.24f, 1.0f};
-        GLfloat nocheDif[]={0.38f, 0.34f, 0.50f, 1.0f};
+        GLfloat nocheAmb[]={0.18f, 0.16f, 0.26f, 1.0f};
+        GLfloat nocheDif[]={0.42f, 0.36f, 0.54f, 1.0f};
+        GLfloat colorNiebla[]={0.08f, 0.06f, 0.15f, 1.0f};
         GLfloat luzLinterna[]={camX, camY+1.1f, camZ, 1.0f};
-        glClearColor(0.06f, 0.05f, 0.11f, 1.0f);
+        glClearColor(0.07f, 0.06f, 0.13f, 1.0f);
         glLightfv(GL_LIGHT0, GL_AMBIENT, nocheAmb);
         glLightfv(GL_LIGHT0, GL_DIFFUSE, nocheDif);
         glLightfv(GL_LIGHT0, GL_POSITION, luzLinterna);
+
+        glEnable(GL_FOG);
+        glFogi(GL_FOG_MODE, GL_EXP2);
+        glFogfv(GL_FOG_COLOR, colorNiebla);
+        glFogf(GL_FOG_DENSITY, 0.038f);
         cuartoOscuro();
+        glDisable(GL_FOG);
     }
 
     glMatrixMode(GL_PROJECTION); 
@@ -1327,10 +1590,14 @@ static void display(void){
 
         if(colaAvisos.total>0){
             glColor3f(0.95f, 0.78f, 0.22f);
-            textodibujar(260.0f, (float)altoVentana-34.0f, colaAvisos.mensajes[colaAvisos.frente]);
+            textodibujar(290.0f, (float)altoVentana-34.0f, colaAvisos.mensajes[colaAvisos.frente]);
         }
         glColor3f(0.84f, 0.82f, 0.90f);
-        textodibujar(22.0f, 14.0f, "[WASD] Mover | [F] Libro | [O] Papel/Codigo | [V] Entregar | [Espacio/R] Onda roja");
+        if(zonaActual==2){
+            textodibujar(22.0f, 14.0f, "[WASD] Mover | [O] Vela / Clave | [N] Papel | [Espacio/R] Pausar");
+        }else{
+            textodibujar(22.0f, 14.0f, "[WASD] Mover | [F] Libro | [O] Papel/Codigo | [V] Entregar | [Espacio/R] Onda roja");
+        }
 
         cajaDialog();
         dibujarHUD();
@@ -1372,42 +1639,78 @@ static void timerJuego(int valor){
         redibujo=1;
     }
 
-    NodoProyectil *actual=listaProyectiles;
-    while(actual!=NULL){
-        if(actual->activo && actual->esEnteGrieta && zonaActual==1){
-            if(actual->aturdidoTimer>0.0f){
-                actual->aturdidoTimer-=0.016f;
-                if(actual->aturdidoTimer<0.0f) actual->aturdidoTimer=0.0f;
-                redibujo=1;
-            }else{
-                float rapidez=0.036f;
-                float dx=camX-actual->x;
-                float dz=camZ-actual->z;
-                float dist=sqrtf(dx*dx+dz*dz);
-                if(dist>0.001f){
-                    actual->vx=(dx/dist)*rapidez;
-                    actual->vz=(dz/dist)*rapidez;
-                }
-                actual->x+=actual->vx;
-                actual->z+=actual->vz;
-                actual->emergencia+=0.045f;
-                if(actual->emergencia>1.0f) actual->emergencia=1.0f;
-                actual->faseAnim+=0.25f;
-                redibujo=1;
+    if(zonaActual==1){
+        NodoProyectil *actual=listaProyectiles;
+        while(actual!=NULL){
+            if(actual->activo && actual->esEnteGrieta){
+                if(actual->aturdidoTimer>0.0f){
+                    actual->aturdidoTimer-=0.016f;
+                    if(actual->aturdidoTimer<0.0f) actual->aturdidoTimer=0.0f;
+                    redibujo=1;
+                }else{
+                    float rapidez=0.030f;
+                    float dx=camX-actual->x;
+                    float dz=camZ-actual->z;
+                    float dist=sqrtf(dx*dx+dz*dz);
+                    if(dist>0.001f){
+                        actual->vx=(dx/dist)*rapidez;
+                        actual->vz=(dz/dist)*rapidez;
+                    }
+                    actual->x+=actual->vx;
+                    actual->z+=actual->vz;
+                    actual->emergencia+=0.045f;
+                    if(actual->emergencia>1.0f) actual->emergencia=1.0f;
+                    actual->faseAnim+=0.22f;
+                    redibujo=1;
 
-                if(dist<=0.75f){
-                    actual->x=-2.85f;
-                    actual->z=-tamSala+0.35f;
-                    actual->aturdidoTimer=1.8f;
-                    vidaJugador-=15;
-                    if(vidaJugador<0) vidaJugador=0;
-                    shakeTimer=0.40f;
-                    shakeIntensidad=0.055f;
-                    encolarAviso("El ente te alcanzo (-15 HP).");
+                    if(dist<=0.75f){
+                        actual->x=-2.85f;
+                        actual->z=-tamSala+0.35f;
+                        actual->aturdidoTimer=1.8f;
+                        vidaJugador-=15;
+                        if(vidaJugador<0) vidaJugador=0;
+                        shakeTimer=0.40f;
+                        shakeIntensidad=0.055f;
+                        encolarAviso("El ente te alcanzo (-15 HP).");
+                    }
                 }
             }
+            actual=actual->sig;
         }
-        actual=actual->sig;
+    }else if(zonaActual==2 && enteOscActivo){
+        if(keypadAbierto){
+            redibujo=1;
+        }else if(enteOscAturdido>0.0f){
+            enteOscAturdido-=0.016f;
+            if(enteOscAturdido<0.0f) enteOscAturdido=0.0f;
+            redibujo=1;
+        }else if(totalVelas>=2){
+            float rapidez=0.005f + 0.003f*(float)(totalVelas-2);
+            if(rapidez>0.011f) rapidez=0.011f;
+
+            float dx=camX-enteOscX;
+            float dz=camZ-enteOscZ;
+            float dist=sqrtf(dx*dx+dz*dz);
+            if(dist>0.001f){
+                enteOscX+=(dx/dist)*rapidez;
+                enteOscZ+=(dz/dist)*rapidez;
+            }
+            enteOscEmerg+=0.03f;
+            if(enteOscEmerg>1.0f) enteOscEmerg=1.0f;
+            enteOscFase+=0.11f;
+            redibujo=1;
+
+            if(dist<=0.72f){
+                enteOscX=0.0f;
+                enteOscZ=9.2f;
+                enteOscAturdido=2.0f;
+                vidaJugador-=10;
+                if(vidaJugador<0) vidaJugador=0;
+                shakeTimer=0.35f;
+                shakeIntensidad=0.05f;
+                encolarAviso("El ente te alcanzo (-10 HP).");
+            }
+        }
     }
 
     if(redibujo) glutPostRedisplay();
@@ -1422,17 +1725,74 @@ static void reshape(int ancho, int alto){
     glViewport(0, 0, ancho, alto);
     glMatrixMode(GL_PROJECTION); 
     glLoadIdentity();
-    gluPerspective(58.0, (double)ancho/(double)alto, 0.1, 40.0);
+    gluPerspective(58.0, (double)ancho/(double)alto, 0.1, 45.0);
     glMatrixMode(GL_MODELVIEW);
 }
 
 //Verifica si una posicion (x, z) choca con un muro 1 en matrizOscura
 static int hayMuroOscuro(float x, float z){
-    float tamBloque=1.8f;
-    int col=(int)((x+tamBloque*0.5f)/tamBloque)+2;
-    int fila=(int)((z+tamBloque*0.5f)/tamBloque)+5;
-    if(fila<0 || fila>=6 || col<0 || col>=5) return 1;
+    int col=(int)((x+OSC_TAM_BLOQUE*0.5f)/OSC_TAM_BLOQUE)+(OSC_COLS/2);
+    int fila=(OSC_FILAS-1)-(int)(((z+3.6f)+OSC_TAM_BLOQUE*0.5f)/OSC_TAM_BLOQUE);
+    if(fila<0 || fila>=OSC_FILAS || col<0 || col>=OSC_COLS) return 1;
     return (matrizOscura[fila][col]==1);
+}
+
+//interaccion en cuarto oscuro
+static void inteRoomOscuro(void){
+    float dxEsp=camX-espejoFinalX;
+    float dzEsp=camZ-espejoFinalZ;
+    float distEsp=sqrtf(dxEsp*dxEsp+dzEsp*dzEsp);
+
+    if(totalVelas>=4 && distEsp<=3.8f){
+        modoKeypad7003=1;
+        codigoIngresado[0]='\0';
+        keypadAbierto=1;
+        encolarAviso("Espejo listo: LIBERAME.");
+        return;
+    }
+
+    for(int s=0; s<4; s++){
+        float dx=camX-simbolosPos[s][0];
+        float dz=camZ-simbolosPos[s][1];
+        if(sqrtf(dx*dx+dz*dz)<=1.8f){
+            if(!simbolosVistos[s]){
+                simbolosVistos[s]=1;
+                totalSimbolos++;
+            }
+            char l1[120], l2[120];
+            snprintf(l1, sizeof(l1), "Simbolo [%d/4] marcado: '%s' .",
+                     totalSimbolos, simbolosEtiqueta[s]);
+            snprintf(l2, sizeof(l2), "Velas encendidas: %d/4. Pulsa [O] junto a una vela.",
+                     totalVelas);
+            abrirDialogo("CODIGO 7003", l1, l2, 0);
+            encolarAviso("Codigo 7003 registrado.");
+            return;
+        }
+    }
+
+    for(int i=0; i<4; i++){
+        float dx=camX-velasPos[i][0];
+        float dz=camZ-velasPos[i][1];
+        if(sqrtf(dx*dx+dz*dz)<=2.1f){
+            if(!velasEncendidas[i]){
+                velaActiva=i;
+                ultimoResultadoPregunta=0;
+                encolarAviso("Responde el acertijo (1, 2 o 3) para encender la vela.");
+            }else{
+                encolarAviso("Esa vela ya esta encendida.");
+            }
+            return;
+        }
+    }
+
+    if(distEsp<=4.2f){
+        char faltan[120];
+        snprintf(faltan, sizeof(faltan), "Primero enciende las 4 velas (%d/4).", totalVelas);
+        encolarAviso(faltan);
+        return;
+    }
+
+    encolarAviso("Acercate a las velas y luego al espejo.");
 }
 
 //teclado
@@ -1450,7 +1810,28 @@ static void keyboard(unsigned char tecla, int x, int y){
     if(keypadAbierto){
         if(tecla==27){
             keypadAbierto=0;
+            modoKeypad7003=0;
             codigoIngresado[0]='\0';
+        }
+        glutPostRedisplay();
+        return;
+    }
+
+    if(velaActiva>=0){
+        if(tecla=='c' || tecla=='C' || tecla==27){
+            velaActiva=-1;
+            ultimoResultadoPregunta=0;
+        }else if(tecla=='1' || tecla=='2' || tecla=='3'){
+            int elegida=tecla-'0';
+            if(elegida==preguntasVelas[velaActiva].respuestaCorrecta){
+                int vIdx=velaActiva;
+                velaActiva=-1;
+                ultimoResultadoPregunta=0;
+                encenderVela(vIdx);
+            }else{
+                ultimoResultadoPregunta=-1;
+                encolarAviso("Respuesta incorrecta.");
+            }
         }
         glutPostRedisplay();
         return;
@@ -1480,7 +1861,7 @@ static void keyboard(unsigned char tecla, int x, int y){
             PoderAct();
             break;
         case 'n': case 'N':
-            if(papelCodigoEnInventario){
+            if(papelCodigoEnInventario || zonaActual==2){
                 hojaCodigoVisible=!hojaCodigoVisible;
             }
             break;
@@ -1514,20 +1895,24 @@ static void keyboard(unsigned char tecla, int x, int y){
                              "Abriste el libro y el espejo tiene vida.",
                              "Un reflejo te observa desde el cristal.", 0);
                 encolarAviso("Darkhold obtenido.");
+            }else if(zonaActual==2){
+                inteRoomOscuro();
             }else if(!tieneDarkhold){
                 encolarAviso("Acercate a la mesita.");
             }
             break;
         }
         case 'o': case 'O': {
-            if(zonaActual!=1) break;
+            if(zonaActual==2){
+                inteRoomOscuro();
+                break;
+            }
 
             if(estaFrenteAObjeto(0.0f, tamSala-0.14f, 3.0f)){
                 if(puertaTraseraAbierta){
-                    zonaActual=2; apilarZona(2);
-                    camX=0.0f; camZ=-0.4f; giroY=0.0f;
-                    encolarAviso("Cuarto oscuro.");
+                    iniciarCuartoOscuro();
                 }else{
+                    modoKeypad7003=0;
                     codigoIngresado[0]='\0';
                     keypadAbierto=1;
                     encolarAviso("Ingresa el codigo.");
@@ -1573,9 +1958,7 @@ static void keyboard(unsigned char tecla, int x, int y){
                 if(!puertaTraseraAbierta){
                     encolarAviso("Puerta cerrada.");
                 }else{
-                    zonaActual=2; apilarZona(2);
-                    camX=0.0f; camZ=-0.4f; giroY=0.0f;
-                    encolarAviso("Cuarto oscuro.");
+                    iniciarCuartoOscuro();
                 }
             }else{
                 zonaActual=1; apilarZona(1);
@@ -1589,9 +1972,7 @@ static void keyboard(unsigned char tecla, int x, int y){
 
     if(zonaActual==1){
         if(puertaTraseraAbierta && nuevaZ>=tamSala-0.65f && fabsf(nuevaX)<=0.95f){
-            zonaActual=2; apilarZona(2);
-            camX=0.0f; camZ=-0.4f; giroY=0.0f;
-            encolarAviso("Cuarto oscuro.");
+            iniciarCuartoOscuro();
             glutPostRedisplay();
             return;
         }
@@ -1632,6 +2013,39 @@ static void specialKeys(int key, int x, int y){
     glutPostRedisplay();
 }
 
+static void validarClaveKeypad(void){
+    if(modoKeypad7003){
+        if(strcmp(codigoIngresado, "7003")==0){
+            espejoListo=1;
+            AuraRoja=4.5f;
+            shakeTimer=0.65f;
+            shakeIntensidad=0.05f;
+            keypadAbierto=0;
+            modoKeypad7003=0;
+            codigoIngresado[0]='\0';
+            abrirDialogo("ESPEJO DESBLOQUEADO",
+                         "Ingresaste el codigo en el espejo del cuarto oscuro.",
+                         "El espejo responde al codigo.", 0);
+            encolarAviso("Codigo aceptado en el espejo.");
+        }else{
+            codigoIngresado[0]='\0';
+            encolarAviso("Clave incorrecta.");
+        }
+        return;
+    }
+
+    if(strcmp(codigoIngresado, "3007")==0){
+        puertaTraseraAbierta=1;
+        keypadAbierto=0;
+        codigoIngresado[0]='\0';
+        activarGrieta(0);
+        encolarAviso("Puerta abierta! El ente sale de la grieta.");
+    }else{
+        codigoIngresado[0]='\0';
+        encolarAviso("Codigo incorrecto.");
+    }
+}
+
 static void manejarClicKeypad(float fx, float my){
     float cx=(float)anchoVentana*0.5f;
     float cy=(float)altoVentana*0.5f;
@@ -1641,6 +2055,7 @@ static void manejarClicKeypad(float fx, float my){
     float bx=px+panelW-44.0f, by=py+panelH-44.0f, bw=34.0f, bh=34.0f;
     if(fx>=bx && fx<=bx+bw && my>=by && my<=by+bh){
         keypadAbierto=0;
+        modoKeypad7003=0;
         codigoIngresado[0]='\0';
         return;
     }
@@ -1668,27 +2083,15 @@ static void manejarClicKeypad(float fx, float my){
                     codigoIngresado[0]='\0';
                     encolarAviso("Codigo limpiado.");
                 }else if(tk[0]=='*'){
-                    if(strcmp(codigoIngresado, "3007")==0){
-                        puertaTraseraAbierta=1;
-                        keypadAbierto=0;
-                        codigoIngresado[0]='\0';
-                        activarGrieta(0);
-                        encolarAviso("Puerta abierta! El ente sale de la grieta.");
-                    }else{
-                        codigoIngresado[0]='\0';
-                        encolarAviso("Codigo incorrecto.");
-                    }
+                    validarClaveKeypad();
                 }else{
                     int len=(int)strlen(codigoIngresado);
                     if(len<4){
                         codigoIngresado[len]=tk[0];
                         codigoIngresado[len+1]='\0';
-                        if(strcmp(codigoIngresado, "3007")==0){
-                            puertaTraseraAbierta=1;
-                            keypadAbierto=0;
-                            codigoIngresado[0]='\0';
-                            activarGrieta(0);
-                            encolarAviso("Puerta abierta! El ente sale de la grieta.");
+                        if((modoKeypad7003 && strcmp(codigoIngresado, "7003")==0) ||
+                           (!modoKeypad7003 && strcmp(codigoIngresado, "3007")==0)){
+                            validarClaveKeypad();
                         }
                     }
                 }
@@ -1756,27 +2159,34 @@ static void mouse(int boton, int estado, int x, int y){
                     if(fx>=opX && fx<=opX+opW && my>=opY && my<=opY+opH){
                         int elegida=i+1;
                         if(elegida==nodo->respuestaCorrecta){
-                            int etapa=0;
-                            if(papelActivo==1 && !preguntaSalaResuelta){
-                                preguntaSalaResuelta=1;
-                                etapa=1;
-                            }else if(papelActivo==2 && !preguntaCortinaResuelta){
-                                preguntaCortinaResuelta=1;
-                                etapa=2;
-                            }else if(papelActivo==3 && !preguntaCuadroResuelta){
-                                preguntaCuadroResuelta=1;
-                                etapa=3;
-                            }else if(papelActivo==4 && !preguntaCactusResuelta){
-                                preguntaCactusResuelta=1;
-                                etapa=4;
-                            }
-                            if(etapa>0){
-                                monedas++;
-                                nivelGrietaVisual++;
-                                papelActivo=0;
+                            if(zonaActual==2 && velaActiva>=0 && velaActiva<4){
+                                int vIdx=velaActiva;
+                                velaActiva=-1;
                                 ultimoResultadoPregunta=0;
-                                ActExpEspej();
-                                historyPregunta(etapa);
+                                encenderVela(vIdx);
+                            }else{
+                                int etapa=0;
+                                if(papelActivo==1 && !preguntaSalaResuelta){
+                                    preguntaSalaResuelta=1;
+                                    etapa=1;
+                                }else if(papelActivo==2 && !preguntaCortinaResuelta){
+                                    preguntaCortinaResuelta=1;
+                                    etapa=2;
+                                }else if(papelActivo==3 && !preguntaCuadroResuelta){
+                                    preguntaCuadroResuelta=1;
+                                    etapa=3;
+                                }else if(papelActivo==4 && !preguntaCactusResuelta){
+                                    preguntaCactusResuelta=1;
+                                    etapa=4;
+                                }
+                                if(etapa>0){
+                                    monedas++;
+                                    nivelGrietaVisual++;
+                                    papelActivo=0;
+                                    ultimoResultadoPregunta=0;
+                                    ActExpEspej();
+                                    historyPregunta(etapa);
+                                }
                             }
                         }else{
                             ultimoResultadoPregunta=-1;
