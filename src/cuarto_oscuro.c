@@ -45,6 +45,7 @@ extern void cilindro(float x, float y, float z, float radio, float alto, int lad
 extern void dibujarRostroVillanoEspejo(void);
 extern void establecerExpresionVillanoEspejo(int exp);
 
+//mapa de distribucion del pasillo y el cuarto oscuro (1 = muro bloqueado, 0 = espacio dispponible)
 static int matrizOscura[OSC_FILAS][OSC_COLS]={
     {1, 1, 1, 1, 1, 1, 1},
     {1, 0, 0, 0, 0, 0, 1},
@@ -59,14 +60,14 @@ static int matrizOscura[OSC_FILAS][OSC_COLS]={
     {1, 1, 1, 0, 1, 1, 1}
 };
 
-static const float velasPos[4][2]={
+static const float velasPos[4][2]={ //coor velas
     {0.0f, 10.6f},
     {-3.2f, 5.4f},
     {3.2f, 5.4f},
     {0.0f, 0.4f}
 };
 
-static const float simbolosPos[4][2]={
+static const float simbolosPos[4][2]={ //cor etiquetas
     {-3.6f, 2.2f},
     {3.6f, 2.2f},
     {-3.6f, -1.8f},
@@ -74,10 +75,10 @@ static const float simbolosPos[4][2]={
 };
 static const char *simbolosEtiqueta[4]={"7", "0", "0", "3"};
 
-static const float espejoFinalX=0.0f;
+static const float espejoFinalX=0.0f; //pos del espejo final
 static const float espejoFinalZ=-4.2f;
 
-static void flamaOsc(float x, float y, float z){
+static void flamaOsc(float x, float y, float z){ //vela cambiando el color
     glDisable(GL_LIGHTING);
     if(rostroVisibleEspejo && auraDarkholdActiva) glColor3f(0.95f, 0.10f, 0.16f);
     else if(rostroVisibleEspejo) glColor3f(0.55f, 0.65f, 0.90f);
@@ -90,7 +91,7 @@ static void flamaOsc(float x, float y, float z){
     glEnable(GL_LIGHTING);
 }
 
-static void espejoOsc(float cx, float cy, float cz){
+static void espejoOsc(float cx, float cy, float cz){ //rostro y aura dle espejo oscuro
     material(0.24f, 0.18f, 0.18f, 0.44f, 0.34f, 0.32f, 0.15f, 0.12f, 0.12f, 16.0f);
     caja(cx, cy+0.88f, cz, 1.56f, 0.14f, 0.14f);
     caja(cx, cy-0.88f, cz, 1.56f, 0.14f, 0.14f);
@@ -135,7 +136,7 @@ static void espejoOsc(float cx, float cy, float cz){
     }
 }
 
-void iniciarCuartoOscuro(void){
+void iniciarCuartoOscuro(void){ //conf la camara
     zonaActual=2;
     apilarZona(2);
     camX=0.0f;
@@ -163,7 +164,7 @@ void iniciarCuartoOscuro(void){
     encolarAviso("Cuarto oscuro: enciende las 4 velas con [O].");
 }
 
-void encenderVela(int idx){
+void encenderVela(int idx){ //encender velas validas y mensajes
     if(idx<0 || idx>=4 || velasEncendidas[idx]) return;
     velasEncendidas[idx]=1;
     totalVelas++;
@@ -202,7 +203,7 @@ void encenderVela(int idx){
     }
 }
 
-void avanzarRev(void){
+void avanzarRev(void){ //secuencia narrativa y activa la tercera persona al completar el ciclo
     pasoRevelacion++;
 
     if(pasoRevelacion==1){
@@ -241,18 +242,19 @@ void avanzarRev(void){
     }
 }
 
+//convierte coordenadas (x, z) a indices de matrizOscura y devuelve 1 si hay muro o limite
 int hayMuroOscuro(float x, float z){
     int col=(int)((x+OSC_TAM_BLOQUE*0.5f)/OSC_TAM_BLOQUE)+(OSC_COLS/2);
     int fila=(OSC_FILAS-1)-(int)(((z+3.6f)+OSC_TAM_BLOQUE*0.5f)/OSC_TAM_BLOQUE);
     if(fila<0 || fila>=OSC_FILAS || col<0 || col>=OSC_COLS) return 1;
     return (matrizOscura[fila][col]==1);
 }
-
+//Resuelve la interaccion cercana con el espejo final, los simbolos o las velas
 void inteRoomOscuro(void){
     float dxEsp=camX-espejoFinalX;
     float dzEsp=camZ-espejoFinalZ;
     float distEsp=sqrtf(dxEsp*dxEsp+dzEsp*dzEsp);
-
+//abrir keypad
     if(totalVelas>=4 && distEsp<=3.8f){
         if(!espejoListo){
             modoKeypad7003=1;
@@ -277,6 +279,7 @@ void inteRoomOscuro(void){
         return;
     }
 
+    //revisa si el jugador esta junto a alguno de los 4 pilares con simbolos
     for(int s=0; s<4; s++){
         float dx=camX-simbolosPos[s][0];
         float dz=camZ-simbolosPos[s][1];
@@ -295,7 +298,7 @@ void inteRoomOscuro(void){
             return;
         }
     }
-
+    //revisa si el jugador esta junto a una vela apagada para abrir su acertijo
     for(int i=0; i<4; i++){
         float dx=camX-velasPos[i][0];
         float dz=camZ-velasPos[i][1];
@@ -320,7 +323,7 @@ void inteRoomOscuro(void){
 
     encolarAviso("Acercate a las velas y luego al espejo.");
 }
-
+//dibuja el ente del cuarto oscuro orientado hacia la camara y con estado normal o aturdido
 void renderEnteOscuro(void){
     if(zonaActual!=2 || !enteOscActivo) return;
 
@@ -358,7 +361,7 @@ void renderEnteOscuro(void){
         glEnable(GL_LIGHTING);
     glPopMatrix();
 }
-
+//entorno cuarto oscuro
 void cuartoOscuro(void){
     for(int fila=0; fila<OSC_FILAS; fila++){
         for(int col=0; col<OSC_COLS; col++){
