@@ -1,12 +1,14 @@
-#ifndef CIERRE_FINAL_H
-#define CIERRE_FINAL_H
+#ifndef CIERRE_FINAL
+#define CIERRE_FINAL
 
+//variables globales de estado para el cierre de la partida
 extern int libros;
 extern int flamas;
 extern int llaveSalida;
 extern int PuertaSalida;
 extern int estadoFin; //0=jugando, 1=gano, 2=murio
 
+//funciones de inicializacion, inventario, persecucion y cierre
 void initCierre(void);
 void restarLibro(const char *av);
 void actualizarFlamas(int n);

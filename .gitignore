@@ -11,3 +11,4 @@
 .DS_Store
 Thumbs.dbbuild/freeglut.dll
 build/
+bin/freeglut.dll

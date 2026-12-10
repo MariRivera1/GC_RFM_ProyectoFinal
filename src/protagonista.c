@@ -1,11 +1,11 @@
 #include <GL/glut.h>
 #include <math.h>
 #include "protagonista.h"
-//funciones externas
-extern float pasoAnim3P;
-extern float balanceoPaso3P;
-extern float rotCuerpo3P;
 
+//variables externas de animacion
+extern float balanceoPaso3P;
+
+//funciones externas del rostro 3D
 extern void dibujarRostroVillanoEspejo(void);
 extern void establecerExpresionVillanoEspejo(int exp);
 
@@ -18,7 +18,7 @@ static void matP(float ar, float ag, float ab, float dr, float dg, float db, flo
     glMaterialfv(GL_FRONT, GL_SHININESS, sh);
 }
 
-//dibuja un prisma rectangular 
+//dibuja un prisma rectangular
 static void cajaP(float x, float y, float z, float w, float h, float d){
     glPushMatrix();
     glTranslatef(x, y, z);
@@ -36,6 +36,7 @@ static void esfP(float x, float y, float z, float sx, float sy, float sz, float 
     glPopMatrix();
 }
 
+//interpola el giro del personaje por el camino angular mas corto
 float girarHaciaAngulo(float actual, float objetivo, float velocidad){
     float diff=objetivo-actual;
     while(diff>180.0f) diff-=360.0f;
@@ -43,7 +44,8 @@ float girarHaciaAngulo(float actual, float objetivo, float velocidad){
     if(fabsf(diff)<=velocidad) return objetivo;
     return actual + (diff>0.0f ? velocidad : -velocidad);
 }
-//Construye y anima el modelo articulado
+
+//construye y anima el modelo articulado mediante pilas matriciales
 void cuerpoProtagonista3P(float x, float y, float z, float rotY){
     float angP=balanceoPaso3P*32.0f, angB=-balanceoPaso3P*26.0f, rebY=fabsf(balanceoPaso3P)*0.03f;
 
@@ -116,6 +118,7 @@ void cuerpoProtagonista3P(float x, float y, float z, float rotY){
     matP(0.42f, 0.28f, 0.24f, 0.76f, 0.56f, 0.48f, 0.08f, 0.06f, 0.06f, 10.0f);
     esfP(0.0f, 0.0f, 0.0f, 1.0f, 1.04f, 0.96f, 0.115f);
 
+    //rostro neutro del avatar
     establecerExpresionVillanoEspejo(0);
     glPushMatrix();
     glTranslatef(0.0f, 0.0f, 0.112f);

@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include "cierre_final.h"
 
+//variables de control del cierre de partida
 int libros=3;
 int flamas=0;
 int llaveSalida=0;
@@ -13,10 +14,14 @@ int estadoFin=0;
 static float nodosX[5]={0.0f, -2.85f, 0.0f, 0.0f, 0.0f};
 static float nodosZ[5]={3.2f, -6.05f, 12.4f, -4.2f, 14.4f};
 
+//funciones y variables externas compartidas con juego_2.c
 extern void encolarAviso(const char *texto);
 extern void abrirDialogo(const char *titulo, const char *t1, const char *t2, int modoRetrato);
 extern int vidaJugador;
-//// Aplica color base, luz ambiental y emision a un material
+extern int librosJugador;
+extern int juegoTerminado;
+
+//aplica color base, luz ambiental y emision a un material
 static void matFin(float r, float g, float b, float em){
     GLfloat a[]={r*0.35f, g*0.35f, b*0.35f, 1.0f};
     GLfloat d[]={r, g, b, 1.0f};
@@ -35,31 +40,39 @@ void initCierre(void){
     estadoFin=0;
 }
 
+//descuenta un mini libro por error o abuso del Darkhold y sincroniza derrota
 void restarLibro(const char *av){
-    if(estadoFin!=0) return;
+    if(estadoFin!=0 || juegoTerminado!=0) return;
     if(libros>0) libros--;
+    librosJugador=libros;
     if(libros<=0){
+        libros=0;
+        librosJugador=0;
         estadoFin=2;
-        abrirDialogo("SIN LIBROS", "Se acabaron tus 3 mini libros.", "La oscuridad cerro el umbral sobre ti.", 1);
-        encolarAviso("Derrota: sin mini libros.");
+        juegoTerminado=-1;
+        abrirDialogo("HAS MUERTO", "Tus libritos se apagaron antes de romper el encierro.", "Pulsa Reiniciar o [R] para intentarlo otra vez.", 1);
+        encolarAviso("Te quedaste sin libritos.");
     }else if(av) encolarAviso(av);
 }
 
-//contador de flamas
+//actualiza el contador de flamas obtenidas en el cuarto oscuro (maximo 4)
 void actualizarFlamas(int n){
     flamas=n;
+    if(flamas<0) flamas=0;
     if(flamas>4) flamas=4;
 }
 
+//otorga la llave al jugador, abre el pasillo y posiciona la salida
 void darLlaveSalida(float *cx, float *cz){
     llaveSalida=1;
     PuertaSalida=1;
-    *cx=0.0f;
-    *cz=11.0f;
-    abrirDialogo("LLAVE OBTENIDA", "Tienes la llaveSalida y se abrio la PuertaSalida.", "Corre hacia la salida: ambos entes te persiguen.", 2);
-    encolarAviso("Llave obtenida! PuertaSalida abierta.");
+    if(cx) *cx=0.0f;
+    if(cz) *cz=11.6f;
+    abrirDialogo("VERDAD ACEPTADA", "La salida del pasillo cedio y la llave ya es tuya.", "Regresa a la sala principal y abre la puerta sellada con [P].", 1);
+    encolarAviso("La puerta del pasillo se abrio. Vuelve a la sala.");
 }
 
+//renderiza el marco, la hoja abatible y la llave brillante en la salida
 void dibujarPuertaSalida(float x, float z){
     glPushMatrix();
     glTranslatef(x, 0.0f, z);
@@ -91,8 +104,9 @@ void dibujarPuertaSalida(float x, float z){
     glPopMatrix();
 }
 
+//desplaza al ente hacia el jugador usando los nodos del grafo cuando la salida esta abierta
 void moverEntePersecucion(float *ex, float *ez, float tx, float tz, float vel, int aturdido){
-    if(estadoFin!=0 || aturdido) return;
+    if(estadoFin!=0 || juegoTerminado!=0 || aturdido) return;
     float gx=tx, gz=tz;
 
     //si ya esta abierta la salida, busca el nodo del grafo mas cercano al destino
@@ -110,17 +124,20 @@ void moverEntePersecucion(float *ex, float *ez, float tx, float tz, float vel, i
     if(dist>0.15f){ *ex+=(dx/dist)*vel; *ez+=(dz/dist)*vel; }
 }
 
+//resta puntos de vida al jugador y activa derrota si llega a cero
 void quitarVidaFinal(int dmg, const char *av){
-    if(estadoFin!=0) return;
+    if(estadoFin!=0 || juegoTerminado!=0) return;
     vidaJugador-=dmg;
     if(vidaJugador<=0){
         vidaJugador=0;
         estadoFin=2;
-        abrirDialogo("HAS MUERTO", "Los entes agotaron tu vida.", "Pulsa [ESC] para salir.", 1);
-        encolarAviso("Moriste: vida en 0.");
+        juegoTerminado=-1;
+        abrirDialogo("HAS MUERTO", "La sombra absorbio lo ultimo que te quedaba.", "Pulsa Reiniciar o [R] para intentarlo otra vez.", 1);
+        encolarAviso("La oscuridad te vencio.");
     }else if(av) encolarAviso(av);
 }
 
+//imprime texto bitmap 2D en pantalla
 static void txt2D(float x, float y, const char *s){
     glRasterPos2f(x, y);
     for(int i=0; s[i]!='\0'; i++) glutBitmapCharacter(GLUT_BITMAP_9_BY_15, s[i]);
@@ -131,7 +148,8 @@ void hudCierre(int w, int h, int usosDh, int maxDh){
     glMatrixMode(GL_PROJECTION); glPushMatrix(); glLoadIdentity(); gluOrtho2D(0, w, 0, h);
     glMatrixMode(GL_MODELVIEW); glPushMatrix(); glLoadIdentity();
     glDisable(GL_LIGHTING); glDisable(GL_DEPTH_TEST);
-//calcula posicion y dibuja fondo
+
+    //calcula posicion y dibuja fondo
     float px=w-250.0f, py=h-88.0f;
     glColor4f(0.08f, 0.06f, 0.10f, 0.78f);
     glBegin(GL_QUADS);
@@ -157,35 +175,37 @@ void hudCierre(int w, int h, int usosDh, int maxDh){
     }
 
     char buf[64];
-    snprintf(buf, sizeof(buf), "DH %d/%d | %s", usosDh, maxDh, llaveSalida ? "LLAVE" : "NO LLAVE");
+    snprintf(buf, sizeof(buf), "DH %d/%d | %s", usosDh, maxDh, llaveSalida ? "LLAVE" : "SIN LLAVE");
     glColor3f(llaveSalida ? 1.0f : 0.85f, llaveSalida ? 0.82f : 0.78f, llaveSalida ? 0.25f : 0.75f);
     txt2D(px+12.0f, h-62.0f, buf);
 
     glEnable(GL_DEPTH_TEST); glEnable(GL_LIGHTING);
     glPopMatrix(); glMatrixMode(GL_PROJECTION); glPopMatrix(); glMatrixMode(GL_MODELVIEW);
 }
-//dibuja la victoria
+
+//dibuja pantalla 2D de victoria o derrota
 void finJuego2D(int w, int h){
     if(estadoFin==0) return;
     glMatrixMode(GL_PROJECTION); glPushMatrix(); glLoadIdentity(); gluOrtho2D(0, w, 0, h);
     glMatrixMode(GL_MODELVIEW); glPushMatrix(); glLoadIdentity();
     glDisable(GL_LIGHTING); glDisable(GL_DEPTH_TEST);
 
-    //semitransparente
+    //fondo semitransparente
     glColor4f(0.05f, 0.04f, 0.07f, 0.85f);
     glBegin(GL_QUADS);
     glVertex2f(0, 0); glVertex2f(w, 0); glVertex2f(w, h); glVertex2f(0, h);
     glEnd();
-//titulo de si gano o no
-    glColor3f(estadoFin==1 ? 1.0f : 0.92f, estadoFin==1 ? 0.84f : 0.20f, estadoFin==1 ? 0.30f : 0.25f);
-    txt2D(w*0.5f-120.0f, h*0.5f+16.0f, estadoFin==1 ? "SALISTE CON llaveSalida" : "MORISTE EN EL UMBRAL");
-    glColor3f(0.90f, 0.90f, 0.92f);
-    txt2D(w*0.5f-100.0f, h*0.5f-14.0f, "Pulsa [ESC] para salir.");
 
-    glEnable(GL_DEPTH_TEST); 
+    //titulo de victoria o derrota
+    glColor3f(estadoFin==1 ? 1.0f : 0.92f, estadoFin==1 ? 0.84f : 0.20f, estadoFin==1 ? 0.30f : 0.25f);
+    txt2D(w*0.5f-120.0f, h*0.5f+16.0f, estadoFin==1 ? "GANASTE - SALISTE CON LA LLAVE" : "HAS MUERTO");
+    glColor3f(0.90f, 0.90f, 0.92f);
+    txt2D(w*0.5f-115.0f, h*0.5f-14.0f, "Pulsa [R] para reiniciar o [ESC] para salir.");
+
+    glEnable(GL_DEPTH_TEST);
     glEnable(GL_LIGHTING);
-    glPopMatrix(); 
-    glMatrixMode(GL_PROJECTION); 
-    glPopMatrix(); 
+    glPopMatrix();
+    glMatrixMode(GL_PROJECTION);
+    glPopMatrix();
     glMatrixMode(GL_MODELVIEW);
 }

@@ -4,6 +4,8 @@
 #include <stdio.h>
 #include <string.h>
 #include "protagonista.h"
+#include "cierre_final.h"
+#include "cuarto_oscuro.h"
 
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
@@ -14,25 +16,29 @@
 #define MAX_USOS_DARKHOLD 3
 #define MAX_OPCIONES 3
 #define NUM_MONEDAS_META 4
-#define OSC_FILAS 11
-#define OSC_COLS 7
-#define OSC_TAM_BLOQUE 1.8f
+#define MAX_NODOS_GRAFO 16
+#define TEX_PROC_W 64
+#define TEX_PROC_H 64
 
+//cola circular FIFO para administrar avisos rapidos en pantalla
 typedef struct{
     char mensajes[MAX_COLA][120];
     int frente, final, total;
 }ColaAvisos;
 
+//pila LIFO para registrar el historial de zonas recorridas
 typedef struct{
     int datos[MAX_PILA];
     int tope;
 }PilaPasos;
 
+//pila LIFO que controla las 3 cargas permitidas del Darkhold
 typedef struct{
     int cargas[MAX_USOS_DARKHOLD];
     int tope;
 }PilaDarkhold;
 
+//lista simplemente enlazada para encadenar los capitulos de la narrativa
 typedef struct NodoHistoria{
     char capitulo[56];
     char linea1[115];
@@ -40,6 +46,7 @@ typedef struct NodoHistoria{
     struct NodoHistoria *sig;
 }NodoHistoria;
 
+//lista dinamica de entidades activas en la escena principal
 typedef struct NodoProyectil{
     float x, y, z;
     float vx, vy, vz;
@@ -51,6 +58,7 @@ typedef struct NodoProyectil{
     struct NodoProyectil *sig;
 }NodoProyectil;
 
+//arbol ternario de preguntas tecnicas de OpenGL ubicadas en la sala
 typedef struct NodoPregunta{
     char titulo[64];
     char pregunta[165];
@@ -61,13 +69,28 @@ typedef struct NodoPregunta{
     struct NodoPregunta *extra;
 }NodoPregunta;
 
+//grafo de rutas de navegacion entre puntos clave de la sala y el cuarto oscuro
+typedef struct{
+    int id;
+    char nombre[28];
+    int zona; //1 sala principal, 2 cuarto oscuro
+    float x, z;
+}NodoRuta;
+
+typedef struct{
+    int numNodos;
+    NodoRuta nodos[MAX_NODOS_GRAFO];
+    float adyacencia[MAX_NODOS_GRAFO][MAX_NODOS_GRAFO]; //0 sin arista, >0 distancia
+}GrafoRutas;
+
 //posicion y giro de la camara en la sala
 float camX=0.0f, camY=1.45f, camZ=3.2f;
 float giroY=0.0f, giroX=0.0f;
 float tamSala=6.4f;
 int anchoVentana=1024, altoVentana=640;
 int zonaActual=1; //1 sala principal, 2 pasillo y cuarto oscuro
-int mousePresionadoJuego=0, prevMouseXJuego=0, prevMouseYJuego=0; //separado del archivo del rostro para evitar choque
+int juegoPausado=0; //0 jugando, 1 pausado con [P]
+int mousePresionadoJuego=0, prevMouseXJuego=0, prevMouseYJuego=0;
 
 //vida, energia, cierre y efectos en pantalla
 int vidaJugador=100;
@@ -89,9 +112,16 @@ float faseAuraEspejo=0.0f;
 float pulsoTimer=0.0f;
 float radioOndaRoja=0.0f;
 
-//textura final al abrir la puerta
+//texturas: cinematica final y textura procedural del piso de la sala
 GLuint texLiberacion=0;
 int texLiberacionCargada=0;
+GLuint texProceduralPiso=0;
+int texProceduralCargada=0;
+
+//grafo de navegacion activo en la partida
+GrafoRutas grafoRutas;
+int nodoActualJugador=0;
+int nodoObjetivoJugador=2;
 
 //estados de objetos, espejo, notas y puertas
 int tieneDarkhold=0;
@@ -114,7 +144,7 @@ int puertaOscuraAbierta=0;
 char pistaDarkholdTexto[120]="";
 float pistaDarkholdTimer=0.0f;
 
-//velas, marcas y persecucion en el cuarto oscuro
+//velas, marcas y persecucion en el cuarto oscuro (logica en cuarto_oscuro.c)
 int velasEncendidas[4]={0, 0, 0, 0};
 int velaRojaDarkhold[4]={0, 0, 0, 0};
 int totalVelas=0;
@@ -132,7 +162,6 @@ float animLlaveEpica=0.0f;
 int enteOscSalaActivo=0;
 float enteOscSalaX=-3.2f, enteOscSalaZ=2.6f, enteOscSalaFase=0.0f, enteOscSalaAturdido=0.0f;
 void ActExpEspej(void);
-void avanzarRev(void);
 int aceptacionActiva=0;
 int terceraPersonaActiva=0;
 float distCam3P=2.2f;
@@ -271,42 +300,7 @@ NodoPregunta preguntasVelas[4]={
     }
 };
 
-//mapa de bloques del pasillo y cuarto oscuro (1 muro, 0 libre)
-int matrizOscura[OSC_FILAS][OSC_COLS]={
-    {1, 1, 1, 1, 1, 1, 1},
-    {1, 0, 0, 0, 0, 0, 1},
-    {1, 0, 0, 0, 0, 0, 1},
-    {1, 0, 0, 0, 0, 0, 1},
-    {1, 0, 0, 0, 0, 0, 1},
-    {1, 0, 0, 0, 0, 0, 1},
-    {1, 0, 0, 0, 0, 0, 1},
-    {1, 1, 1, 0, 1, 1, 1},
-    {1, 1, 1, 0, 1, 1, 1},
-    {1, 1, 1, 0, 1, 1, 1},
-    {1, 1, 1, 0, 1, 1, 1}
-};
-
-//coordenadas (X, Z) de las 4 velas del altar en el cuarto oscuro
-const float velasPos[4][2]={
-    {0.0f, 10.6f},
-    {-3.2f, 5.4f},
-    {3.2f, 5.4f},
-    {0.0f, 0.4f}
-};
-
-///coordenadas (X, Z) de los 4 pilares con marcas de clave en el cuarto oscuro
-const float simbolosPos[4][2]={
-    {-3.6f, 2.2f},
-    {3.6f, 2.2f},
-    {-3.6f, -1.8f},
-    {3.6f, -1.8f}
-};
-const char *simbolosEtiqueta[4]={"7", "0", "0", "3"};
-
-const float espejoFinalX=0.0f;
-const float espejoFinalZ=-4.2f;
-
-//luces propias de la sala 
+//luces propias de la sala (puntual superior + spotlight carmesi sobre el espejo)
 const GLfloat sala_light_position[]={0.0f, 2.65f, 0.0f, 1.0f};
 const GLfloat sala_light_ambient[]={0.25f, 0.22f, 0.24f, 1.0f};
 const GLfloat sala_light_diffuse[]={0.56f, 0.50f, 0.44f, 1.0f};
@@ -325,34 +319,217 @@ const GLfloat mat_foco_shininess[]={28.0f};
 extern void dibujarRostroVillanoEspejo(void);
 extern void establecerExpresionVillanoEspejo(int exp);
 
-//indica si la vela debe verse en tono rojo
-int velaEsRoja(int idx){
-    if(idx<0 || idx>=4) return 0;
-    if(papelOscuroEnInventario || espejoListo || altarLiberado) return 1;
-    return (velaRojaDarkhold[idx]!=0);
+//agrega un nodo al grafo de rutas de navegacion
+void agregarNodoGrafo(int id, const char *nombre, int zona, float x, float z){
+    if(id<0 || id>=MAX_NODOS_GRAFO) return;
+    grafoRutas.nodos[id].id=id;
+    snprintf(grafoRutas.nodos[id].nombre, sizeof(grafoRutas.nodos[id].nombre), "%s", nombre);
+    grafoRutas.nodos[id].zona=zona;
+    grafoRutas.nodos[id].x=x;
+    grafoRutas.nodos[id].z=z;
+    if(id+1>grafoRutas.numNodos) grafoRutas.numNodos=id+1;
 }
 
-int celdaBloqueadaOscuro(float x, float z){ //Revisa si una coordenada cae en un muro bloqueado del cuarto oscuro
-    if(puertaOscuraAbierta && fabsf(x)<=0.88f && z>=11.5f && z<=14.6f) return 0;
-    int col=(int)floorf((x + OSC_TAM_BLOQUE*0.5f)/OSC_TAM_BLOQUE) + (OSC_COLS/2);
-    int fila=(OSC_FILAS-1) - (int)floorf(((z + 3.6f) + OSC_TAM_BLOQUE*0.5f)/OSC_TAM_BLOQUE);
-    if(fila<0 || fila>=OSC_FILAS || col<0 || col>=OSC_COLS) return 1;
-    return (matrizOscura[fila][col]==1);
+//conecta dos nodos no dirigidos calculando su distancia euclidiana
+void conectarNodosGrafo(int a, int b){
+    if(a<0 || b<0 || a>=grafoRutas.numNodos || b>=grafoRutas.numNodos) return;
+    float dx=grafoRutas.nodos[a].x - grafoRutas.nodos[b].x;
+    float dz=grafoRutas.nodos[a].z - grafoRutas.nodos[b].z;
+    float dist=sqrtf(dx*dx+dz*dz);
+    if(dist<0.01f) dist=0.01f;
+    grafoRutas.adyacencia[a][b]=dist;
+    grafoRutas.adyacencia[b][a]=dist;
 }
-// comprueba colision en las 4 esquinas del radio del jugador dentro del cuarto oscuro
-int hayMuroOscuro(float x, float z){
-    float r=0.42f; //margen para no atorar al jugador en esquinas
-    return celdaBloqueadaOscuro(x-r, z-r) ||
-           celdaBloqueadaOscuro(x+r, z-r) ||
-           celdaBloqueadaOscuro(x-r, z+r) ||
-           celdaBloqueadaOscuro(x+r, z+r);
+
+//inicializa los puntos clave y aristas del mapa en sala y cuarto oscuro
+void inicializarGrafoRutas(void){
+    grafoRutas.numNodos=0;
+    for(int i=0; i<MAX_NODOS_GRAFO; i++){
+        for(int j=0; j<MAX_NODOS_GRAFO; j++){
+            grafoRutas.adyacencia[i][j]=0.0f;
+        }
+    }
+
+    //nodos zona 1 (sala principal)
+    agregarNodoGrafo(0, "Centro Sala",     1,  0.0f,  1.2f);
+    agregarNodoGrafo(1, "Mesita Darkhold", 1, -1.4f, -1.0f);
+    agregarNodoGrafo(2, "Espejo Cenizas",  1, -0.2f, -4.8f);
+    agregarNodoGrafo(3, "Sofa",            1, -4.2f,  1.9f);
+    agregarNodoGrafo(4, "Cortina",         1, -4.8f, -3.5f);
+    agregarNodoGrafo(5, "Cuadro",          1, -2.5f,  4.8f);
+    agregarNodoGrafo(6, "Cactus",          1,  2.6f,  4.6f);
+    agregarNodoGrafo(7, "Puerta Trasera",  1,  0.0f,  5.2f);
+    agregarNodoGrafo(8, "Puerta Sellada",  1,  3.6f, -4.8f);
+
+    //nodos zona 2 (pasillo y cuarto oscuro)
+    agregarNodoGrafo(9,  "Entrada Oscura", 2,  0.0f, 11.6f);
+    agregarNodoGrafo(10, "Vela I",         2,  0.0f,  9.2f);
+    agregarNodoGrafo(11, "Vela II",        2, -2.4f,  5.4f);
+    agregarNodoGrafo(12, "Vela III",       2,  2.4f,  5.4f);
+    agregarNodoGrafo(13, "Vela IV",        2,  0.0f,  1.6f);
+    agregarNodoGrafo(14, "Espejo Final",   2,  0.0f, -2.4f);
+
+    //aristas sala principal
+    conectarNodosGrafo(0, 1);
+    conectarNodosGrafo(0, 3);
+    conectarNodosGrafo(0, 5);
+    conectarNodosGrafo(0, 6);
+    conectarNodosGrafo(0, 7);
+    conectarNodosGrafo(1, 2);
+    conectarNodosGrafo(1, 4);
+    conectarNodosGrafo(1, 8);
+    conectarNodosGrafo(3, 4);
+    conectarNodosGrafo(5, 7);
+    conectarNodosGrafo(6, 7);
+    conectarNodosGrafo(2, 8);
+
+    //aristas cuarto oscuro
+    conectarNodosGrafo(9, 10);
+    conectarNodosGrafo(10, 11);
+    conectarNodosGrafo(10, 12);
+    conectarNodosGrafo(11, 13);
+    conectarNodosGrafo(12, 13);
+    conectarNodosGrafo(13, 14);
+}
+
+//devuelve el nodo del grafo mas cercano a una coordenada (x, z) en la zona dada
+int nodoCercanoGrafo(int zona, float x, float z){
+    int mejor=-1;
+    float mejorDist=1e9f;
+    for(int i=0; i<grafoRutas.numNodos; i++){
+        if(grafoRutas.nodos[i].zona!=zona) continue;
+        float dx=grafoRutas.nodos[i].x - x;
+        float dz=grafoRutas.nodos[i].z - z;
+        float d=dx*dx+dz*dz;
+        if(d<mejorDist){
+            mejorDist=d;
+            mejor=i;
+        }
+    }
+    return mejor;
+}
+
+//calcula el siguiente nodo en la ruta mas corta (Dijkstra) desde origen hacia destino
+int siguienteNodoRutaGrafo(int origen, int destino){
+    int n=grafoRutas.numNodos;
+    if(origen<0 || destino<0 || origen>=n || destino>=n || origen==destino) return destino;
+
+    float dist[MAX_NODOS_GRAFO];
+    int previo[MAX_NODOS_GRAFO];
+    int visitado[MAX_NODOS_GRAFO];
+
+    for(int i=0; i<n; i++){
+        dist[i]=1e9f;
+        previo[i]=-1;
+        visitado[i]=0;
+    }
+    dist[origen]=0.0f;
+
+    //relaja distancias minimas nodo por nodo
+    for(int paso=0; paso<n; paso++){
+        int u=-1;
+        float mejor=1e9f;
+        for(int i=0; i<n; i++){
+            if(!visitado[i] && dist[i]<mejor){
+                mejor=dist[i];
+                u=i;
+            }
+        }
+        if(u==-1 || u==destino) break;
+        visitado[u]=1;
+
+        for(int v=0; v<n; v++){
+            float peso=grafoRutas.adyacencia[u][v];
+            if(!visitado[v] && peso>0.0f && dist[u]+peso<dist[v]){
+                dist[v]=dist[u]+peso;
+                previo[v]=u;
+            }
+        }
+    }
+
+    //reconstruye el camino hacia atras para devolver el primer salto inmediato
+    if(previo[destino]==-1) return destino;
+    int actual=destino;
+    while(previo[actual]!=-1 && previo[actual]!=origen){
+        actual=previo[actual];
+    }
+    return actual;
+}
+
+//actualiza el nodo actual y el siguiente objetivo del jugador en el grafo
+void actualizarRutaJugadorGrafo(void){
+    nodoActualJugador=nodoCercanoGrafo(zonaActual, camX, camZ);
+    if(zonaActual==1){
+        if(!tieneDarkhold) nodoObjetivoJugador=1;
+        else if(!preguntaSalaResuelta) nodoObjetivoJugador=3;
+        else if(!preguntaCortinaResuelta) nodoObjetivoJugador=4;
+        else if(!preguntaCuadroResuelta) nodoObjetivoJugador=5;
+        else if(!preguntaCactusResuelta) nodoObjetivoJugador=6;
+        else if(monedas>=NUM_MONEDAS_META && !monedasEntregar) nodoObjetivoJugador=2;
+        else if(papelCodigoEnInventario && !puertaTraseraAbierta) nodoObjetivoJugador=7;
+        else if(tieneLlave) nodoObjetivoJugador=8;
+        else nodoObjetivoJugador=7;
+    }else{
+        if(totalVelas<4){
+            int mejorVela=10;
+            for(int i=0; i<4; i++){
+                if(!velasEncendidas[i]){
+                    mejorVela=10+i;
+                    break;
+                }
+            }
+            nodoObjetivoJugador=mejorVela;
+        }else if(!espejoListo || !altarLiberado){
+            nodoObjetivoJugador=14;
+        }else{
+            nodoObjetivoJugador=9;
+        }
+    }
+}
+
+//genera textura procedural en memoria para modular piso y muros de la sala
+void cargarTexturaProcedural(void){
+    if(texProceduralCargada) return;
+    GLubyte imagen[TEX_PROC_H][TEX_PROC_W][3];
+
+    //sintetiza patron de loseta con borde biselado y vetas diagonales
+    for(int i=0; i<TEX_PROC_H; i++){
+        for(int j=0; j<TEX_PROC_W; j++){
+            int borde=(i<2 || j<2 || i>=TEX_PROC_H-2 || j>=TEX_PROC_W-2);
+            int veta=(((i*3 + j*5) & 0x10) != 0);
+            if(borde){
+                imagen[i][j][0]=168;
+                imagen[i][j][1]=162;
+                imagen[i][j][2]=176;
+            }else if(veta){
+                imagen[i][j][0]=238;
+                imagen[i][j][1]=232;
+                imagen[i][j][2]=242;
+            }else{
+                imagen[i][j][0]=216;
+                imagen[i][j][1]=210;
+                imagen[i][j][2]=222;
+            }
+        }
+    }
+
+    glGenTextures(1, &texProceduralPiso);
+    glBindTexture(GL_TEXTURE_2D, texProceduralPiso);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, TEX_PROC_W, TEX_PROC_H, 0,
+                 GL_RGB, GL_UNSIGNED_BYTE, imagen);
+    texProceduralCargada=1;
 }
 
 //carga la textura png de la cinematica final
 void cargarTexturaLiberacion(void){
     if(texLiberacionCargada) return;
     int w=0, h=0, canales=0;
-    stbi_set_flip_vertically_on_load(1); //Invierte la imagen en Y para que coincida con las coordenadas --apoyo de la ia
+    //invierte eje vertical para alinear el origen UV de OpenGL con stb_image
+    stbi_set_flip_vertically_on_load(1);
     unsigned char *data=stbi_load("assets/cinematica/liberacion.png", &w, &h, &canales, 3);
     if(!data){
         data=stbi_load("../assets/cinematica/liberacion.png", &w, &h, &canales, 3);
@@ -361,21 +538,20 @@ void cargarTexturaLiberacion(void){
         data=stbi_load("liberacion.png", &w, &h, &canales, 3);
     }
     if(data){
-        glPixelStorei(GL_UNPACK_ALIGNMENT, 1); //evita problemas de alineacion con anchos de imagen no multiplos de 4
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
         glGenTextures(1, &texLiberacion);
         glBindTexture(GL_TEXTURE_2D, texLiberacion);
-        //configura filtrado suave y sujecion en bordes para evitar repeticion indeseada
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP);
-        //sube los pixeles RGB a la GPU y libera la memoria cargada por stb_image
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, w, h, 0, GL_RGB, GL_UNSIGNED_BYTE, data);
         stbi_image_free(data);
         texLiberacionCargada=1;
     }
 }
-//liberar memoria dinamica y elimina textura al cerrar o reiniciar
+
+//libera memoria dinamica y elimina texturas al cerrar o reiniciar
 void liberarMemoria(void){
     NodoHistoria *h=listaHistoria;
     while(h!=NULL){
@@ -385,7 +561,6 @@ void liberarMemoria(void){
     }
     listaHistoria=NULL;
 
-    //recorre y libera todos los nodos activos o creados
     NodoProyectil *p=listaProyectiles;
     while(p!=NULL){
         NodoProyectil *sig=p->sig;
@@ -393,14 +568,21 @@ void liberarMemoria(void){
         p=sig;
     }
     listaProyectiles=NULL;
-// Elimina la textura de GPU si fue cargada previamente
+
     if(texLiberacionCargada && texLiberacion!=0){
         glDeleteTextures(1, &texLiberacion);
         texLiberacion=0;
         texLiberacionCargada=0;
     }
+    if(texProceduralCargada && texProceduralPiso!=0){
+        glDeleteTextures(1, &texProceduralPiso);
+        texProceduralPiso=0;
+        texProceduralCargada=0;
+    }
+    liberarTexturasCuartoOscuro();
 }
 
+//apila el identificador de la zona visitada
 void apilarZona(int zona){
     if(pilaZonas.tope<MAX_PILA-1){
         pilaZonas.tope++;
@@ -428,7 +610,7 @@ void encolarAviso(const char *texto){
     }
 }
 
-// elimina el aviso actual del frente de la cola si existe alguno pendiente
+//elimina el aviso actual del frente de la cola si existe alguno pendiente
 void desencolarAviso(void){
     if(colaAvisos.total>0){
         colaAvisos.frente=(colaAvisos.frente+1)%MAX_COLA;
@@ -461,6 +643,7 @@ void reiniciarJuego(void){
     camX=0.0f; camY=1.45f; camZ=3.2f;
     giroY=0.0f; giroX=0.0f;
     zonaActual=1;
+    juegoPausado=0;
     mousePresionadoJuego=0; prevMouseXJuego=0; prevMouseYJuego=0;
 
     vidaJugador=maxVidaJugador;
@@ -533,10 +716,13 @@ void reiniciarJuego(void){
     preguntaCactusResuelta=0;
     ultimoResultadoPregunta=0;
 
+    initCierre();
+    actualizarRutaJugadorGrafo();
     apilarZona(1);
     encolarAviso("Todo volvio al inicio. La puerta del fondo sigue sellada.");
 }
 
+//muestra un cuadro de dialogo en la parte inferior de la pantalla
 void abrirDialogo(const char *titulo, const char *t1, const char *t2, int modoRetrato){
     snprintf(dialogoTitulo, sizeof(dialogoTitulo), "%s", titulo);
     snprintf(dialogoTexto1, sizeof(dialogoTexto1), "%s", t1);
@@ -564,6 +750,7 @@ void ActExpEspej(void){
     }
 }
 
+//agrega un fragmento nuevo al final de la lista enlazada de historia
 void historyLista(const char *cap, const char *l1, const char *l2){
     NodoHistoria *nuevo=(NodoHistoria*)malloc(sizeof(NodoHistoria));
     if(!nuevo) return;
@@ -581,6 +768,7 @@ void historyLista(const char *cap, const char *l1, const char *l2){
     }
 }
 
+//devuelve el ultimo capitulo registrado en la lista de historia
 NodoHistoria* ultimaHistory(void){
     if(listaHistoria==NULL) return NULL;
     NodoHistoria *actual=listaHistoria;
@@ -588,34 +776,29 @@ NodoHistoria* ultimaHistory(void){
     return actual;
 }
 
+//descuenta un mini libro por respuesta erronea o abuso del Darkhold
 void perderLibro(const char *motivo){
     if(juegoTerminado!=0) return;
-    librosJugador--;
     shakeTimer=0.45f;
     shakeIntensidad=0.06f;
 
-    if(librosJugador<=0){
-        librosJugador=0;
-        juegoTerminado=-1;
+    if(librosJugador<=1){
+        restarLibro("Te quedaste sin libritos.");
         pantallaGanastePaso=0;
-        dialogoActivo=0;
         esperarClicRealidad=0;
         revelacionActiva=0;
         papelActivo=0;
         velaActiva=-1;
         keypadAbierto=0;
         hojaCodigoVisible=0;
-        abrirDialogo("HAS MUERTO",
-                     "Tus libritos se apagaron antes de romper el encierro.",
-                     "Pulsa Reiniciar o [R] para intentarlo otra vez.", 1);
-        encolarAviso("Te quedaste sin libritos.");
     }else{
         char msg[120];
-        snprintf(msg, sizeof(msg), "%s (-1 librito | %d/3)", motivo, librosJugador);
-        encolarAviso(msg);
+        snprintf(msg, sizeof(msg), "%s (-1 librito | %d/3)", motivo, librosJugador-1);
+        restarLibro(msg);
     }
 }
 
+//aplica dano de vida y energia cuando un ente alcanza al jugador
 void registrarGolpeJugador(int dano, const char *motivo){
     if(juegoTerminado!=0) return;
     vidaJugador-=dano;
@@ -625,6 +808,7 @@ void registrarGolpeJugador(int dano, const char *motivo){
     shakeTimer=0.40f;
     shakeIntensidad=0.055f;
 
+    //si llega a cero consume una oportunidad o dispara pantalla de derrota
     if(vidaJugador==0 || energiaJugador==0){
         if(vidasJugador>1){
             vidasJugador--;
@@ -654,6 +838,7 @@ void registrarGolpeJugador(int dano, const char *motivo){
     }
 }
 
+//instancia el ente de la grieta en la lista dinamica de enemigos
 void crearEnte(void){
     NodoProyectil *p=(NodoProyectil*)malloc(sizeof(NodoProyectil));
     if(!p) return;
@@ -673,6 +858,7 @@ void crearEnte(void){
     listaProyectiles=p;
 }
 
+//activa o reposiciona al ente de la grieta al abrir el cerrojo trasero
 void activarGrieta(int reaparecerEsperando){
     if(!puertaTraseraAbierta || zonaActual!=1) return;
 
@@ -700,6 +886,7 @@ void activarGrieta(int reaparecerEsperando){
     }
 }
 
+//llena la pila con los 3 usos permitidos del Darkhold
 void cargarDarkhold(void){
     pilaDarkhold.tope=-1;
     usosDarkhold=0;
@@ -710,144 +897,13 @@ void cargarDarkhold(void){
     ActExpEspej();
 }
 
-void iniciarCuartoOscuro(void){
-    zonaActual=2;
-    apilarZona(2);
-    camX=0.0f;
-    camZ=11.6f;
-    giroY=0.0f;
-    giroX=0.0f;
-    espejoListo=0;
-    velaActiva=-1;
-    papelOscuroEnInventario=0;
-    puertaOscuraAbierta=0;
-    ultimoResultadoPregunta=0;
-    enteOscActivo=0;
-    enteOscX=0.0f;
-    enteOscZ=6.8f;
-    enteOscEmerg=0.0f;
-    enteOscFase=0.0f;
-    enteOscAturdido=0.0f;
-    enteOscSalaAturdido=0.0f;
-    totalVelas=0;
-    totalSimbolos=0;
-    for(int i=0; i<4; i++){
-        velasEncendidas[i]=0;
-        velaRojaDarkhold[i]=0;
-        simbolosVistos[i]=0;
-    }
-    abrirDialogo("EL TRASFONDO",
-                 "Cuatro velas guardan el eco de este lugar.",
-                 "Enciendelas con [O] y al reunir las cuatro reclama la nota con [V].", 0);
-    encolarAviso("El aire se vuelve denso entre las velas.");
-}
-
-//actualiza la escena conforme se prenden las velas del cuarto oscuro
-void encenderVela(int idx){
-    if(idx<0 || idx>=4 || velasEncendidas[idx]) return;
-    velasEncendidas[idx]=1;
-    totalVelas++;
-
-    if(totalVelas==1){
-        enteOscActivo=1;
-        enteOscX=0.0f;
-        enteOscZ=6.8f;
-        enteOscEmerg=0.35f;
-        enteOscFase=0.0f;
-        enteOscAturdido=0.0f;
-        rostroVisibleEspejo=1;
-        ActExpEspej();
-        shakeTimer=0.45f;
-        shakeIntensidad=0.035f;
-        abrirDialogo("PRIMER DESTELLO",
-                     "Una llama despierta y algo se forma entre las sombras.",
-                     "Por ahora solo observa desde lejos... hasta que avance la noche.", 0);
-        encolarAviso("Algo acaba de tomar forma en la penumbra.");
-    }else if(totalVelas==2){
-        if(!enteOscActivo){
-            enteOscActivo=1;
-            enteOscX=0.0f;
-            enteOscZ=6.8f;
-            enteOscEmerg=0.80f;
-        }
-        shakeTimer=0.45f;
-        shakeIntensidad=0.04f;
-        abrirDialogo("PASOS EN LA SOMBRA",
-                     "El murmullo se acerca y ahora va tras de ti.",
-                     "Usa [Espacio] o [R] para frenarlo si te pisa los talones.", 0);
-        encolarAviso("La sombra empieza a seguirte.");
-    }else if(totalVelas<4){
-        shakeTimer=0.45f;
-        shakeIntensidad=0.04f;
-        encolarAviso("Otra llama responde en la oscuridad.");
-    }else{
-        rostroVisibleEspejo=1;
-        auraDarkholdActiva=1;
-        AuraRoja=4.5f;
-        ActExpEspej();
-        shakeTimer=0.60f;
-        shakeIntensidad=0.05f;
-        abrirDialogo("LAS CUATRO LLAMAS",
-                     "El altar murmura que la nota esta lista para ti.",
-                     "Pulsa [V] para recogerla antes de encarar el espejo.", 0);
-        encolarAviso("Las cuatro velas arden. Pulsa [V] para tomar la nota.");
-    }
-}
-
+//entrega la llave de salida al inventario del jugador
 void otorgarLlave(void){
     if(tieneLlave || puertaProhibidaAbierta) return;
     tieneLlave=1;
     animLlaveEpica=1.0f;
+    actualizarRutaJugadorGrafo();
     encolarAviso("La llave aparece en tus manos.");
-}
-
-//avanza los dialogos y la transicion final frente al espejo
-void avanzarRev(void){
-    pasoRevelacion++;
-
-    if(pasoRevelacion==1){
-        ActExpEspej();
-        abrirDialogo("EL REFLEJO (1/3)",
-                     "¿Todavia no lo entiendes",
-                     "Haz clic o pulsa [Enter] para seguir escuchando.", 1);
-    }else if(pasoRevelacion==2){
-        ActExpEspej();
-        abrirDialogo("EL REFLEJO (2/3)",
-                     "Yo soy tu... la parte que intentaste silenciar.",
-                     "Haz clic o pulsa [Enter] para mirar de frente.", 1);
-    }else if(pasoRevelacion==3){
-        ActExpEspej();
-        abrirDialogo("EL REFLEJO (3/3)",
-                     "Fuiste tu quien cerro estas puertas y levanto estos muros..",
-                     "No puedes seguir huyendo.", 1);
-    }else if(pasoRevelacion==4){
-        dialogoActivo=0;
-        esperarClicRealidad=1;
-        ActExpEspej();
-    }else if(pasoRevelacion==5){
-        esperarClicRealidad=0;
-        revelacionActiva=0;
-        aceptacionActiva=1;
-        terceraPersonaActiva=1;
-        rotCuerpo3P=180.0f;
-        rostroVisibleEspejo=1;
-        establecerExpresionVillanoEspejo(0);
-        puertaOscuraAbierta=1;
-        enteOscActivo=1;
-        enteOscEmerg=1.0f;
-        shakeTimer=0.65f;
-        shakeIntensidad=0.05f;
-        otorgarLlave();
-        abrirDialogo("VERDAD ACEPTADA",
-                     "La salida del pasillo cedio y la llave ya es tuya.",
-                     "Regresa a la sala principal y abre la puerta sellada con [P].", 1);
-        encolarAviso("La puerta del pasillo se abrio. Vuelve a la sala.");
-    }else{
-        esperarClicRealidad=0;
-        revelacionActiva=0;
-        pasoRevelacion=0;
-        dialogoActivo=0;
-    }
 }
 
 //activa la onda expansiva para aturdir o frenar a los entes cercanos
@@ -902,6 +958,7 @@ void DarkholEnIvent(void){
         encolarAviso("Primero recoge el libro de la mesita.");
         return;
     }
+    //penaliza con un mini libro si se excede el limite de 3 consultas
     if(pilaDarkhold.tope<0 || usosDarkhold>=MAX_USOS_DARKHOLD){
         usosDarkhold++;
         auraDarkholdActiva=1;
@@ -925,6 +982,7 @@ void DarkholEnIvent(void){
     AuraRoja=4.5f;
     ActExpEspej();
 
+    //en el cuarto oscuro revela la respuesta del acertijo de la vela mas cercana
     if(zonaActual==2){
         int idxVela=velaActiva;
         if(idxVela<0 || idxVela>=4){
@@ -990,12 +1048,14 @@ void DarkholEnIvent(void){
     encolarAviso(pistaDarkholdTexto);
 }
 
+//verifica si el jugador esta cerca y orientado hacia un objeto en XZ
 int estaFrenteAObjeto(float objX, float objZ, float distMax){
     float dx=objX-camX;
     float dz=objZ-camZ;
     float dist=sqrtf(dx*dx+dz*dz);
     if(dist>distMax || dist<0.0001f) return 0;
 
+    //calcula el producto punto entre la direccion de mirada y el vector al objeto
     float nx=dx/dist;
     float nz=dz/dist;
     float angY=giroY*(PI/180.0f);
@@ -1004,6 +1064,7 @@ int estaFrenteAObjeto(float objX, float objZ, float distMax){
     return ((mirX*nx + mirZ*nz)>=0.45f);
 }
 
+//inicia la secuencia final de liberacion y victoria
 void activarCinematicaLiberacion(void){
     cargarTexturaLiberacion();
     tieneLlave=0;
@@ -1020,6 +1081,7 @@ void activarCinematicaLiberacion(void){
     encolarAviso("Las cadenas caen. Pulsa [Enter] para seguir.");
 }
 
+//abre la puerta prohibida si el jugador cuenta con la llave
 void intentarAbrirPuertaProhibida(void){
     if(puertaProhibidaAbierta || tieneLlave){
         activarCinematicaLiberacion();
@@ -1032,8 +1094,8 @@ void intentarAbrirPuertaProhibida(void){
 void historyPregunta(int etapa){
     if(etapa==1){
         historyLista("HISTORIA I",
-                     "Llegaste buscando respuestas tras perder lo que amabas",
-                     "Algo te trajo hasta este umbral sin guia");
+                     "Llegaste buscando respuestas tras perder lo que amabas.",
+                     "Algo te trajo hasta este umbral sin guia.");
         encolarAviso("Una fisura se abre en el muro. Revisa la cortina.");
     }else if(etapa==2){
         historyLista("HISTORIA II",
@@ -1057,6 +1119,7 @@ void historyPregunta(int etapa){
     }
 }
 
+//configura las propiedades de reflexion ambiental, difusa y especular
 void material(float ar, float ag, float ab, float dr, float dg, float db, float sr, float sg, float sb, float brillo){
     GLfloat ambient[]={ar, ag, ab, 1.0f};
     GLfloat diffuse[]={dr, dg, db, 1.0f};
@@ -1068,6 +1131,7 @@ void material(float ar, float ag, float ab, float dr, float dg, float db, float 
     glMaterialfv(GL_FRONT, GL_SHININESS, shininess);
 }
 
+//dibuja un prisma rectangular centrado en (x, y, z)
 void caja(float x, float y, float z, float ancho, float alto, float prof){
     glPushMatrix();
     glTranslatef(x, y, z);
@@ -1076,6 +1140,73 @@ void caja(float x, float y, float z, float ancho, float alto, float prof){
     glPopMatrix();
 }
 
+//caja con coordenadas de textura UV usando la textura procedural de la zona
+void cajaTexturizadaConTex(GLuint texId, int texCargada, float x, float y, float z,
+                           float ancho, float alto, float prof, float repU, float repV){
+    if(!texCargada || texId==0){
+        caja(x, y, z, ancho, alto, prof);
+        return;
+    }
+    float hx=ancho*0.5f, hy=alto*0.5f, hz=prof*0.5f;
+    glEnable(GL_TEXTURE_2D);
+    glBindTexture(GL_TEXTURE_2D, texId);
+    glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+
+    glPushMatrix();
+    glTranslatef(x, y, z);
+    glBegin(GL_QUADS);
+        //cara superior
+        glNormal3f(0.0f, 1.0f, 0.0f);
+        glTexCoord2f(0.0f, 0.0f); glVertex3f(-hx,  hy,  hz);
+        glTexCoord2f(repU, 0.0f); glVertex3f( hx,  hy,  hz);
+        glTexCoord2f(repU, repV); glVertex3f( hx,  hy, -hz);
+        glTexCoord2f(0.0f, repV); glVertex3f(-hx,  hy, -hz);
+
+        //cara inferior
+        glNormal3f(0.0f, -1.0f, 0.0f);
+        glTexCoord2f(0.0f, 0.0f); glVertex3f(-hx, -hy, -hz);
+        glTexCoord2f(repU, 0.0f); glVertex3f( hx, -hy, -hz);
+        glTexCoord2f(repU, repV); glVertex3f( hx, -hy,  hz);
+        glTexCoord2f(0.0f, repV); glVertex3f(-hx, -hy,  hz);
+
+        //cara frontal
+        glNormal3f(0.0f, 0.0f, 1.0f);
+        glTexCoord2f(0.0f, 0.0f); glVertex3f(-hx, -hy,  hz);
+        glTexCoord2f(repU, 0.0f); glVertex3f( hx, -hy,  hz);
+        glTexCoord2f(repU, repV); glVertex3f( hx,  hy,  hz);
+        glTexCoord2f(0.0f, repV); glVertex3f(-hx,  hy,  hz);
+
+        //cara trasera
+        glNormal3f(0.0f, 0.0f, -1.0f);
+        glTexCoord2f(0.0f, 0.0f); glVertex3f( hx, -hy, -hz);
+        glTexCoord2f(repU, 0.0f); glVertex3f(-hx, -hy, -hz);
+        glTexCoord2f(repU, repV); glVertex3f(-hx,  hy, -hz);
+        glTexCoord2f(0.0f, repV); glVertex3f( hx,  hy, -hz);
+
+        //cara izquierda
+        glNormal3f(-1.0f, 0.0f, 0.0f);
+        glTexCoord2f(0.0f, 0.0f); glVertex3f(-hx, -hy, -hz);
+        glTexCoord2f(repU, 0.0f); glVertex3f(-hx, -hy,  hz);
+        glTexCoord2f(repU, repV); glVertex3f(-hx,  hy,  hz);
+        glTexCoord2f(0.0f, repV); glVertex3f(-hx,  hy, -hz);
+
+        //cara derecha
+        glNormal3f(1.0f, 0.0f, 0.0f);
+        glTexCoord2f(0.0f, 0.0f); glVertex3f( hx, -hy,  hz);
+        glTexCoord2f(repU, 0.0f); glVertex3f( hx, -hy, -hz);
+        glTexCoord2f(repU, repV); glVertex3f( hx,  hy, -hz);
+        glTexCoord2f(0.0f, repV); glVertex3f( hx,  hy,  hz);
+    glEnd();
+    glPopMatrix();
+
+    glDisable(GL_TEXTURE_2D);
+}
+
+void cajaTexturizada(float x, float y, float z, float ancho, float alto, float prof, float repU, float repV){
+    cajaTexturizadaConTex(texProceduralPiso, texProceduralCargada, x, y, z, ancho, alto, prof, repU, repV);
+}
+
+//dibuja un cilindro cerrado con tapas superior e inferior
 void cilindro(float x, float y, float z, float radio, float alto, int lados){
     GLUquadric *q=gluNewQuadric();
     glPushMatrix();
@@ -1089,6 +1220,7 @@ void cilindro(float x, float y, float z, float radio, float alto, int lados){
     gluDeleteQuadric(q);
 }
 
+//dibuja un cono truncado o completo orientado en el eje Y
 void cono(float x, float y, float z, float rAbajo, float rArriba, float alto, int lados){
     GLUquadric *q=gluNewQuadric();
     glPushMatrix();
@@ -1099,12 +1231,14 @@ void cono(float x, float y, float z, float rAbajo, float rArriba, float alto, in
     gluDeleteQuadric(q);
 }
 
+//renderiza el cono volumetrico translucido de la lampara de techo
 void hazLuzLampara(float x, float yFoco, float z){
     float altoHaz=yFoco - 0.02f;
     float rSup=0.12f;
     float rInf=1.15f;
     int lados=28;
 
+    //usa blending aditivo sin escritura en Z-buffer para simular haz volumetrico
     glDisable(GL_LIGHTING);
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE);
@@ -1136,6 +1270,7 @@ void hazLuzLampara(float x, float yFoco, float z){
     glEnable(GL_LIGHTING);
 }
 
+//renderiza texto bitmap 2D en pantalla
 void textodibujar(float x, float y, const char *texto){
     glRasterPos2f(x, y);
     for(const char *letra=texto; *letra!='\0'; letra++){
@@ -1143,6 +1278,7 @@ void textodibujar(float x, float y, const char *texto){
     }
 }
 
+//dibuja un rectangulo solido en coordenadas 2D
 void rect2D(float x, float y, float w, float h, float r, float g, float b){
     glColor3f(r, g, b);
     glBegin(GL_QUADS);
@@ -1153,6 +1289,7 @@ void rect2D(float x, float y, float w, float h, float r, float g, float b){
     glEnd();
 }
 
+//dibuja el contorno rectangular 2D de un elemento de interfaz
 void borde(float x, float y, float w, float h, float r, float g, float b, float grosor){
     glLineWidth(grosor);
     glColor3f(r, g, b);
@@ -1164,6 +1301,7 @@ void borde(float x, float y, float w, float h, float r, float g, float b, float 
     glEnd();
 }
 
+//dibuja el icono 2D del Darkhold para el inventario y dialogos
 void miniDarkhold(float cx, float cy, float w, float h){
     rect2D(cx, cy, w, h, 0.16f, 0.04f, 0.08f);
     borde(cx, cy, w, h, 0.90f, 0.16f, 0.24f, 1.5f);
@@ -1183,6 +1321,7 @@ void miniDarkhold(float cx, float cy, float w, float h){
     glEnd();
 }
 
+//dibuja cada mini libro de oportunidades encima de la barra de vida
 void miniLibro(float cx, float cy, float w, float h, int activo){
     if(activo){
         rect2D(cx, cy, w, h, 0.28f, 0.06f, 0.12f);
@@ -1194,6 +1333,7 @@ void miniLibro(float cx, float cy, float w, float h, int activo){
     }
 }
 
+//dibuja el icono 2D de una flama azul o roja en el inventario
 void miniFlama(float cx, float cy, float w, float h, int esRoja){
     float mx=cx+w*0.5f;
     if(esRoja){
@@ -1225,11 +1365,13 @@ void miniFlama(float cx, float cy, float w, float h, int esRoja){
     }
 }
 
+//dibuja el icono 2D de una moneda dorada en el inventario
 void dibujaMoneda(float cx, float cy, float r){
     rect2D(cx-r, cy-r, r*2.0f, r*2.0f, 0.92f, 0.72f, 0.18f);
     borde(cx-r, cy-r, r*2.0f, r*2.0f, 0.45f, 0.28f, 0.06f, 1.2f);
 }
 
+//dibuja el icono 2D de la llave en el inventario
 void miniLlave(float cx, float cy, float w, float h){
     float cabX=cx+w*0.28f, cabY=cy+h*0.66f, rad=w*0.18f;
     rect2D(cx+w*0.44f, cy+h*0.18f, w*0.12f, h*0.36f, 0.95f, 0.76f, 0.20f);
@@ -1245,6 +1387,7 @@ void miniLlave(float cx, float cy, float w, float h){
     borde(cabX-rad, cabY-rad, rad*2.0f, rad*2.0f, 0.45f, 0.28f, 0.06f, 1.2f);
 }
 
+//dibuja el icono 2D de la nota de codigo en el inventario
 void miniPapelCodigo(float cx, float cy, float w, float h){
     rect2D(cx, cy, w, h, 0.95f, 0.93f, 0.86f);
     borde(cx, cy, w, h, 0.25f, 0.20f, 0.18f, 1.3f);
@@ -1258,12 +1401,27 @@ void miniPapelCodigo(float cx, float cy, float w, float h){
     glEnd();
 }
 
-//dibuja barras de vida, energia e inventario en pantalla
+//dibuja barras de vida, energia, ruta del grafo, pausa e inventario en pantalla (HUD)
 void dibujarHUD(void){
     float vx=24.0f, vy=(float)altoVentana-66.0f, vw=255.0f, vh=18.0f;
 
+    //dibuja los 3 mini libros de oportunidades sobre la barra superior
     for(int b=0; b<maxLibrosJugador; b++){
         miniLibro(vx+(float)b*30.0f, vy+vh+8.0f, 22.0f, 17.0f, b<librosJugador);
+    }
+
+    float pxEstado=vx + 96.0f;
+    float pyEstado=vy + vh + 8.0f;
+    if(juegoPausado){
+        rect2D(pxEstado, pyEstado, 159.0f, 18.0f, 0.68f, 0.16f, 0.20f);
+        borde(pxEstado, pyEstado, 159.0f, 18.0f, 0.98f, 0.82f, 0.30f, 1.3f);
+        glColor3f(1.0f, 0.96f, 0.88f);
+        textodibujar(pxEstado+10.0f, pyEstado+2.0f, "PAUSA [P]");
+    }else{
+        rect2D(pxEstado, pyEstado, 159.0f, 18.0f, 0.14f, 0.10f, 0.18f);
+        borde(pxEstado, pyEstado, 159.0f, 18.0f, 0.45f, 0.40f, 0.56f, 1.2f);
+        glColor3f(0.84f, 0.82f, 0.92f);
+        textodibujar(pxEstado+10.0f, pyEstado+2.0f, "[P] Pausa");
     }
 
     rect2D(vx-2.0f, vy-2.0f, vw+4.0f, vh+4.0f, 0.12f, 0.08f, 0.14f);
@@ -1294,6 +1452,19 @@ void dibujarHUD(void){
     glColor3f(1.0f, 0.94f, 0.95f);
     textodibujar(vx+8.0f, ey+1.0f, txtEn);
 
+    //consulta el siguiente nodo sugerido por Dijkstra en el grafo de navegacion
+    int sigNodo=siguienteNodoRutaGrafo(nodoActualJugador, nodoObjetivoJugador);
+    if(nodoActualJugador>=0 && sigNodo>=0 && sigNodo<grafoRutas.numNodos){
+        float ry=ey-22.0f;
+        rect2D(vx-2.0f, ry-2.0f, vw+4.0f, 17.0f, 0.10f, 0.09f, 0.15f);
+        borde(vx-2.0f, ry-2.0f, vw+4.0f, 17.0f, 0.42f, 0.36f, 0.54f, 1.0f);
+        char txtRuta[64];
+        snprintf(txtRuta, sizeof(txtRuta), "RUTA: %s", grafoRutas.nodos[sigNodo].nombre);
+        glColor3f(0.84f, 0.88f, 0.96f);
+        textodibujar(vx+8.0f, ry+1.0f, txtRuta);
+    }
+
+    //renderiza las 6 casillas del inventario en la esquina superior derecha
     float casTam=28.0f, sep=4.0f, pad=6.0f;
     float panelW=pad*2.0f + 6.0f*casTam + 5.0f*sep;
     float panelH=pad*2.0f + casTam;
@@ -1327,6 +1498,19 @@ void dibujarHUD(void){
         borde(10.0f, 10.0f, (float)anchoVentana-20.0f, (float)altoVentana-20.0f,
               0.98f, 0.18f, 0.26f, 3.5f);
     }
+
+    if(juegoPausado && juegoTerminado==0){
+        float pw=380.0f, ph=118.0f;
+        float px=((float)anchoVentana-pw)*0.5f;
+        float py=((float)altoVentana-ph)*0.5f;
+        rect2D(px-4.0f, py-4.0f, pw+8.0f, ph+8.0f, 0.90f, 0.72f, 0.24f);
+        rect2D(px, py, pw, ph, 0.11f, 0.07f, 0.16f);
+        borde(px, py, pw, ph, 0.96f, 0.88f, 0.94f, 1.8f);
+        glColor3f(1.0f, 0.90f, 0.36f);
+        textodibujar(px+122.0f, py+ph-36.0f, "JUEGO EN PAUSA");
+        glColor3f(0.94f, 0.93f, 0.98f);
+        textodibujar(px+56.0f, py+28.0f, "Pulsa [P] para continuar la partida");
+    }
 }
 
 //dibuja banners de llave, transicion final y derrota
@@ -1359,6 +1543,7 @@ void cuadrosEpicos(void){
 
     if(juegoTerminado!=0){
         if(juegoTerminado==1){
+            //paso 1 de victoria: animacion de caida de cadenas sobre el centro
             if(pantallaGanastePaso==1){
                 float mx=(float)anchoVentana*0.5f;
                 float my=(float)altoVentana*0.5f;
@@ -1395,6 +1580,7 @@ void cuadrosEpicos(void){
                 textodibujar(gx+138.0f, gy+54.0f, "GANASTE");
                 glColor3f(0.94f, 0.92f, 0.98f);
                 textodibujar(gx+72.0f, gy+20.0f, "Pulsa [ENTER] para continuar");
+            //paso 2 de victoria: despliega la textura liberacion.png y botones finales
             }else{
                 rect2D(0.0f, 0.0f, (float)anchoVentana, (float)altoVentana, 0.03f, 0.01f, 0.04f);
 
@@ -1466,6 +1652,7 @@ void cuadrosEpicos(void){
     }
 }
 
+//dibuja la libreta con el codigo numerico encontrado en cada zona
 void codeHoja(void){
     if(!hojaCodigoVisible) return;
 
@@ -1518,6 +1705,7 @@ void codeHoja(void){
     textodibujar(margenX+18.0f, hy+22.0f, "[C] cerrar");
 }
 
+//dibuja el cuadro inferior de dialogo narrativo con su retrato lateral
 void cajaDialog(void){
     if(!dialogoActivo || juegoTerminado==1) return;
 
@@ -1555,6 +1743,7 @@ void cajaDialog(void){
     textodibujar(tx, by+bh-82.0f, dialogoTexto2);
 }
 
+//devuelve el nodo del arbol de preguntas o acertijo de vela que esta abierto
 NodoPregunta* preguntaActiva(void){
     if(zonaActual==2 && velaActiva>=0 && velaActiva<4){
         return &preguntasVelas[velaActiva];
@@ -1566,6 +1755,7 @@ NodoPregunta* preguntaActiva(void){
     return NULL;
 }
 
+//dibuja el pergamino con las 3 opciones de respuesta de la pregunta activa
 void paperPregunta(void){
     NodoPregunta *nodo=preguntaActiva();
     if(!nodo) return;
@@ -1605,6 +1795,7 @@ void paperPregunta(void){
     }
 }
 
+//dibuja el teclado numerico modal en pantalla
 void KeypadCode(void){
     if(!keypadAbierto) return;
 
@@ -1656,6 +1847,7 @@ void KeypadCode(void){
     }
 }
 
+//renderiza el modelo 3D del libro Darkhold sobre la mesita
 void darkhold(float x, float y, float z, float ancho, float alto, float prof, float rotY){
     glPushMatrix();
         glTranslatef(x, y, z);
@@ -1700,6 +1892,7 @@ void darkhold(float x, float y, float z, float ancho, float alto, float prof, fl
     glPopMatrix();
 }
 
+//renderiza la lampara colgante del techo con su foco y cono de luz
 void lamparatecho(float x, float yTecho, float z){
     material(0.14f, 0.12f, 0.18f, 0.24f, 0.20f, 0.30f, 0.15f, 0.15f, 0.15f, 16.0f);
     cilindro(x, yTecho-0.03f, z, 0.14f, 0.06f, 16);
@@ -1720,6 +1913,7 @@ void lamparatecho(float x, float yTecho, float z){
     hazLuzLampara(x, yTecho-0.68f, z);
 }
 
+//renderiza las losetas texturizadas del piso de la sala
 void mosaicoPiso(float limite){
     int cuadros=16;
     float tam=(limite*2.0f)/(float)cuadros, inicio=-limite;
@@ -1728,11 +1922,12 @@ void mosaicoPiso(float limite){
             float cx=inicio+(fila+0.5f)*tam, cz=inicio+(col+0.5f)*tam;
             if((fila+col)%2==0) material(0.32f, 0.31f, 0.34f, 0.62f, 0.61f, 0.65f, 0.08f, 0.08f, 0.10f, 12.0f);
             else material(0.26f, 0.25f, 0.29f, 0.52f, 0.51f, 0.56f, 0.06f, 0.06f, 0.08f, 10.0f);
-            caja(cx, -0.025f, cz, tam-0.025f, 0.05f, tam-0.025f);
+            cajaTexturizada(cx, -0.025f, cz, tam-0.025f, 0.05f, tam-0.025f, 1.0f, 1.0f);
         }
     }
 }
 
+//renderiza la cortina de la pared izquierda
 void cortina(float xMuro, float zCentro){
     material(0.18f, 0.16f, 0.22f, 0.32f, 0.29f, 0.38f, 0.20f, 0.18f, 0.24f, 18.0f);
     caja(xMuro+0.12f, 2.92f, zCentro, 0.07f, 0.05f, 2.65f);
@@ -1742,6 +1937,7 @@ void cortina(float xMuro, float zCentro){
     caja(xMuro+0.165f, 2.74f, zCentro, 0.03f, 0.26f, 2.38f);
 }
 
+//renderiza el cuadro colgado en el muro trasero
 void cuadro(float x, float y, float z, float rotY){
     glPushMatrix();
         glTranslatef(x, y, z);
@@ -1755,6 +1951,7 @@ void cuadro(float x, float y, float z, float rotY){
     glPopMatrix();
 }
 
+//renderiza una maceta con cactus en las esquinas de la sala
 void planta(float x, float z){
     material(0.36f, 0.26f, 0.20f, 0.64f, 0.46f, 0.34f, 0.10f, 0.08f, 0.06f, 10.0f);
     cilindro(x, 0.24f, z, 0.30f, 0.48f, 16);
@@ -1773,6 +1970,7 @@ void planta(float x, float z){
     glPopMatrix();
 }
 
+//renderiza el marco y superficie cristalina del espejo
 void espejo(float cx, float cy, float cz){
     material(0.24f, 0.18f, 0.18f, 0.44f, 0.34f, 0.32f, 0.15f, 0.12f, 0.12f, 16.0f);
     caja(cx, cy+0.88f, cz, 1.56f, 0.14f, 0.14f);
@@ -1783,6 +1981,7 @@ void espejo(float cx, float cy, float cz){
     caja(cx, cy, cz-0.02f, 1.32f, 1.64f, 0.04f);
 }
 
+//proyecta el rostro 3D del reflejo dentro del espejo cuando esta activo
 void rostroEnEspejo(float cx, float cy, float cz){
     if(!rostroVisibleEspejo) return;
     ActExpEspej();
@@ -1792,6 +1991,7 @@ void rostroEnEspejo(float cx, float cy, float cz){
     glPopMatrix();
 }
 
+//dibuja la flama 3D encima de una vela
 void flama(float x, float y, float z, int esRoja){
     glDisable(GL_LIGHTING);
     if(esRoja) glColor3f(0.95f, 0.10f, 0.16f);
@@ -1804,6 +2004,7 @@ void flama(float x, float y, float z, int esRoja){
     glEnable(GL_LIGHTING);
 }
 
+//renderiza el aura carmesi pulsante alrededor del espejo
 void auraEspejo(float cx, float cy, float cz){
     if(!auraDarkholdActiva && AuraRoja<=0.0f && !espejoListo) return;
 
@@ -1847,6 +2048,7 @@ void auraEspejo(float cx, float cy, float cz){
     glEnable(GL_LIGHTING);
 }
 
+//dibuja la grieta oscura creciente en el muro norte segun las preguntas resueltas
 void grietaNegraEnPared(void){
     if(nivelGrietaVisual<=0) return;
 
@@ -1873,6 +2075,7 @@ void grietaNegraEnPared(void){
     glEnable(GL_LIGHTING);
 }
 
+//renderiza los entes activos de la grieta y la onda expansiva en la sala
 void renderEnteGrieta(void){
     if(zonaActual!=1) return;
 
@@ -1943,48 +2146,11 @@ void renderEnteGrieta(void){
     }
 }
 
-void renderEnteOscuro(void){
-    if(zonaActual!=2 || !enteOscActivo) return;
-
-    float subida=enteOscEmerg;
-    if(subida<0.2f) subida=0.2f;
-    int congelado=(keypadAbierto || revelacionActiva || esperarClicRealidad || enteOscAturdido>0.0f || totalVelas<2);
-    float osc=congelado ? 0.0f : sinf(enteOscFase)*0.05f;
-
-    glPushMatrix();
-        glTranslatef(enteOscX, 0.0f, enteOscZ);
-        float angMirar=atan2f(camX-enteOscX, camZ-enteOscZ)*(180.0f/PI);
-        glRotatef(angMirar, 0.0f, 1.0f, 0.0f);
-        glScalef(1.0f, subida, 1.0f);
-
-        if(enteOscAturdido>0.0f)
-            material(0.32f, 0.20f, 0.10f, 0.55f, 0.35f, 0.14f, 0.20f, 0.14f, 0.06f, 12.0f);
-        else
-            material(0.10f, 0.03f, 0.07f, 0.22f, 0.05f, 0.12f, 0.22f, 0.05f, 0.10f, 16.0f);
-        cilindro(0.0f, 0.56f, 0.0f, 0.20f, 1.08f, 14);
-
-        glPushMatrix();
-            glTranslatef(0.0f, 1.26f+osc, 0.0f);
-            glScalef(0.86f, 1.15f, 0.86f);
-            glutSolidSphere(0.18f, 14, 14);
-        glPopMatrix();
-
-        caja(-0.26f, 0.88f+osc, 0.12f, 0.10f, 0.50f, 0.10f);
-        caja(0.26f, 0.88f-osc, 0.12f, 0.10f, 0.50f, 0.10f);
-
-        glDisable(GL_LIGHTING);
-        if(enteOscAturdido>0.0f) glColor3f(1.0f, 0.78f, 0.22f);
-        else glColor3f(1.0f, 0.15f, 0.22f);
-        glPushMatrix(); glTranslatef(-0.06f, 1.28f+osc, 0.15f); glutSolidSphere(0.032f, 10, 10); glPopMatrix();
-        glPushMatrix(); glTranslatef( 0.06f, 1.28f+osc, 0.15f); glutSolidSphere(0.032f, 10, 10); glPopMatrix();
-        glEnable(GL_LIGHTING);
-    glPopMatrix();
-}
-
+//renderiza la figura oscura que persigue al jugador al regresar a la sala
 void renderEnteOscSala(void){
     if(zonaActual!=1 || !enteOscSalaActivo) return;
 
-    float osc=(enteOscSalaAturdido>0.0f) ? 0.0f : sinf(enteOscSalaFase)*0.07f;
+    float osc=(juegoPausado || enteOscSalaAturdido>0.0f) ? 0.0f : sinf(enteOscSalaFase)*0.07f;
     glPushMatrix();
         glTranslatef(enteOscSalaX, 0.0f, enteOscSalaZ);
         float angMirar=atan2f(camX-enteOscSalaX, camZ-enteOscSalaZ)*(180.0f/PI);
@@ -2014,95 +2180,7 @@ void renderEnteOscSala(void){
     glPopMatrix();
 }
 
-void cuartoOscuro(void){
-    float zSalidaOsc=13.5f;
-
-    for(int fila=0; fila<OSC_FILAS; fila++){
-        for(int col=0; col<OSC_COLS; col++){
-            float x=(col-(OSC_COLS/2))*OSC_TAM_BLOQUE;
-            float z=((OSC_FILAS-1)-fila)*OSC_TAM_BLOQUE - 3.6f;
-
-            if(!(puertaOscuraAbierta && col==(OSC_COLS/2) && fila==(OSC_FILAS-1))){
-                material(0.14f, 0.12f, 0.18f, 0.24f, 0.20f, 0.30f, 0.05f, 0.05f, 0.06f, 8.0f);
-                caja(x, -0.025f, z, OSC_TAM_BLOQUE-0.02f, 0.05f, OSC_TAM_BLOQUE-0.02f);
-            }
-            material(0.14f, 0.12f, 0.18f, 0.24f, 0.20f, 0.30f, 0.05f, 0.05f, 0.06f, 8.0f);
-            caja(x, 3.225f, z, OSC_TAM_BLOQUE, 0.05f, OSC_TAM_BLOQUE);
-
-            if(matrizOscura[fila][col]==1){
-                material(0.18f, 0.15f, 0.22f, 0.30f, 0.26f, 0.36f, 0.04f, 0.04f, 0.06f, 8.0f);
-                caja(x, 1.60f, z, OSC_TAM_BLOQUE, 3.20f, OSC_TAM_BLOQUE);
-            }
-        }
-    }
-
-    material(0.28f, 0.20f, 0.22f, 0.48f, 0.36f, 0.38f, 0.12f, 0.10f, 0.10f, 12.0f);
-    caja(-0.92f, 1.35f, zSalidaOsc, 0.18f, 2.70f, 0.22f);
-    caja( 0.92f, 1.35f, zSalidaOsc, 0.18f, 2.70f, 0.22f);
-    caja( 0.00f, 2.62f, zSalidaOsc, 2.02f, 0.18f, 0.22f);
-
-    if(!puertaOscuraAbierta){
-        material(0.28f, 0.20f, 0.18f, 0.48f, 0.36f, 0.32f, 0.12f, 0.10f, 0.10f, 12.0f);
-        caja(0.0f, 1.26f, zSalidaOsc, 1.68f, 2.52f, 0.14f);
-        material(0.55f, 0.42f, 0.18f, 0.85f, 0.65f, 0.25f, 0.25f, 0.20f, 0.10f, 18.0f);
-        caja(0.56f, 1.20f, zSalidaOsc-0.09f, 0.08f, 0.18f, 0.06f);
-    }else{
-        material(0.26f, 0.18f, 0.20f, 0.44f, 0.32f, 0.34f, 0.12f, 0.10f, 0.10f, 12.0f);
-        glPushMatrix();
-            glTranslatef(-0.82f, 1.26f, zSalidaOsc-0.65f);
-            glRotatef(80.0f, 0.0f, 1.0f, 0.0f);
-            caja(0.0f, 0.0f, 0.0f, 1.55f, 2.50f, 0.12f);
-        glPopMatrix();
-
-        glDisable(GL_LIGHTING);
-        glDisable(GL_FOG);
-        glColor3f(0.0f, 0.0f, 0.0f);
-        glPushMatrix();
-            glTranslatef(0.0f, 1.26f, zSalidaOsc + 0.03f);
-            glScalef(1.66f, 2.52f, 0.16f);
-            glutSolidCube(1.0f);
-        glPopMatrix();
-        glEnable(GL_FOG);
-        glEnable(GL_LIGHTING);
-    }
-
-    for(int i=0; i<4; i++){
-        float vx=velasPos[i][0];
-        float vz=velasPos[i][1];
-        material(0.26f, 0.20f, 0.34f, 0.46f, 0.36f, 0.58f, 0.12f, 0.10f, 0.16f, 12.0f);
-        caja(vx, 0.26f, vz, 0.42f, 0.52f, 0.42f);
-        material(0.62f, 0.54f, 0.48f, 0.90f, 0.82f, 0.74f, 0.12f, 0.12f, 0.10f, 10.0f);
-        cilindro(vx, 0.70f, vz, 0.095f, 0.38f, 14);
-        if(velasEncendidas[i]){
-            flama(vx, 0.96f, vz, velaEsRoja(i));
-        }
-    }
-
-    for(int s=0; s<4; s++){
-        float sx=simbolosPos[s][0];
-        float sz=simbolosPos[s][1];
-        material(0.22f, 0.18f, 0.28f, 0.38f, 0.32f, 0.48f, 0.12f, 0.10f, 0.16f, 12.0f);
-        caja(sx, 0.65f, sz, 0.42f, 1.30f, 0.24f);
-
-        glDisable(GL_LIGHTING);
-        if(simbolosVistos[s]) glColor3f(1.0f, 0.26f, 0.36f);
-        else glColor3f(0.68f, 0.58f, 0.88f);
-        glPushMatrix();
-            glTranslatef(sx, 1.05f, sz+0.13f);
-            glutSolidSphere(0.085f, 12, 12);
-        glPopMatrix();
-        glEnable(GL_LIGHTING);
-    }
-
-    espejo(espejoFinalX, 1.95f, espejoFinalZ);
-    rostroEnEspejo(espejoFinalX, 1.95f, espejoFinalZ);
-    auraEspejo(espejoFinalX, 1.95f, espejoFinalZ);
-    if(terceraPersonaActiva){
-        cuerpoProtagonista3P(camX, 0.0f, camZ, rotCuerpo3P);
-    }
-    renderEnteOscuro();
-}
-
+//dibuja una cadena diagonal compuesta por eslabones 3D
 void cadena(float x1, float y1, float x2, float y2, float z){
     int eslabones=11;
     float dx=x2-x1, dy=y2-y1, ang=atan2f(dy, dx)*(180.0f/PI);
@@ -2118,6 +2196,7 @@ void cadena(float x1, float y1, float x2, float y2, float z){
     }
 }
 
+//dibuja las cadenas y el cerrojo carmesi sobre la puerta sellada
 void cerradura(float xPuerta, float yPuerta, float zPuerta){
     if(puertaProhibidaAbierta) return;
 
@@ -2144,6 +2223,7 @@ void cerradura(float xPuerta, float yPuerta, float zPuerta){
     glEnable(GL_LIGHTING);
 }
 
+//renderiza el corredor luminoso tras abrir la puerta sellada
 void pasilloSalida(float xPuerta, float zPuerta){
     if(!puertaProhibidaAbierta) return;
 
@@ -2167,6 +2247,7 @@ void pasilloSalida(float xPuerta, float zPuerta){
     glEnable(GL_LIGHTING);
 }
 
+//renderiza la puerta trasera con cerrojo que lleva al cuarto oscuro
 void puertaSigui(float x, float y, float z){
     if(puertaTraseraAbierta){
         glDisable(GL_LIGHTING);
@@ -2292,6 +2373,7 @@ void sala(void){
     renderEnteOscSala();
 }
 
+//callback principal de renderizado 3D y superposicion 2D
 static void display(void){
     if(zonaActual==1) glClearColor(0.46f, 0.42f, 0.52f, 1.0f);
     else glClearColor(0.07f, 0.06f, 0.13f, 1.0f);
@@ -2299,11 +2381,12 @@ static void display(void){
     glMatrixMode(GL_MODELVIEW);
     glLoadIdentity();
     float shakeX=0.0f, shakeY=0.0f;
-    if(shakeTimer>0.0f && juegoTerminado==0){
+    if(shakeTimer>0.0f && juegoTerminado==0 && !juegoPausado){
         shakeX=((float)(rand()%200-100)/100.0f)*shakeIntensidad;
         shakeY=((float)(rand()%200-100)/100.0f)*shakeIntensidad;
     }
 
+    //configura la camara en tercera persona con anti-colision o en primera persona
     float angY=giroY*(PI/180.0f), angX=giroX*(PI/180.0f), dirX=-sinf(angY), dirZ=-cosf(angY);
     if(terceraPersonaActiva){
         float distReal=distCam3P;
@@ -2338,6 +2421,7 @@ static void display(void){
     glLightf(GL_LIGHT1, GL_SPOT_CUTOFF, ((auraDarkholdActiva || AuraRoja>0.0f) && juegoTerminado==0) ? 62.0f : 38.0f);
     glLightf(GL_LIGHT1, GL_SPOT_EXPONENT, 8.0f);
 
+    //renderiza la escena 3D activa (sala iluminada o cuarto oscuro con niebla)
     if(zonaActual==1){
         glDisable(GL_FOG);
         glClearColor(0.46f, 0.42f, 0.52f, 1.0f);
@@ -2363,6 +2447,7 @@ static void display(void){
         glDisable(GL_FOG);
     }
 
+    //cambia a proyeccion ortogonal 2D para dibujar HUD, dialogos y ventanas modales
     glMatrixMode(GL_PROJECTION);
     glPushMatrix();
     glLoadIdentity();
@@ -2379,9 +2464,9 @@ static void display(void){
         if(juegoTerminado!=1){
             glColor3f(0.84f, 0.82f, 0.90f);
             if(zonaActual==2){
-                textodibujar(22.0f, 14.0f, "[WASD] Mover | [O] Vela / Espejo | [V] Tomar nota | [N] Ver nota | [Espacio] Onda");
+                textodibujar(22.0f, 14.0f, "[WASD] Mover | [O] Vela / Espejo | [V] Tomar nota | [N] Ver nota | [P] Pausa | [Espacio] Onda");
             }else{
-                textodibujar(22.0f, 14.0f, "[WASD] Mover | [F] Libro | [O] Pista/Puerta | [P] Abrir con llave | [V] Entregar | [Espacio/R] Onda");
+                textodibujar(22.0f, 14.0f, "[WASD] Mover | [F] Libro | [O] Pista/Puerta | [P] Pausa / Llave | [V] Entregar | [Espacio/R] Onda");
             }
 
             cajaDialog();
@@ -2400,9 +2485,41 @@ static void display(void){
     glutSwapBuffers();
 }
 
+//mueve una entidad hacia (objX, objZ) guiada por el siguiente nodo del grafo de rutas
+void avanzarConGrafo(int zona, float *px, float *pz, float objX, float objZ, float rapidez){
+    int nodoEnte=nodoCercanoGrafo(zona, *px, *pz);
+    int nodoMeta=nodoCercanoGrafo(zona, objX, objZ);
+    float metaX=objX, metaZ=objZ;
+
+    if(nodoEnte!=-1 && nodoMeta!=-1 && nodoEnte!=nodoMeta){
+        int sig=siguienteNodoRutaGrafo(nodoEnte, nodoMeta);
+        if(sig>=0 && sig<grafoRutas.numNodos){
+            metaX=grafoRutas.nodos[sig].x;
+            metaZ=grafoRutas.nodos[sig].z;
+        }
+    }
+
+    float dx=metaX - (*px);
+    float dz=metaZ - (*pz);
+    float dist=sqrtf(dx*dx+dz*dz);
+    if(dist>0.001f){
+        float nx=(*px) + (dx/dist)*rapidez;
+        float nz=(*pz) + (dz/dist)*rapidez;
+        if(zona==1 || !hayMuroOscuro(nx, nz)){
+            *px=nx;
+            *pz=nz;
+        }
+    }
+}
+
 //avanza persecucion, aturdimiento y efectos en cada tick
 void timerJuego(int valor){
     (void)valor;
+    if(juegoPausado){
+        glutTimerFunc(16, timerJuego, 0);
+        return;
+    }
+
     int redibujo=0;
 
     if(juegoTerminado==1 && pantallaGanastePaso==1){
@@ -2450,6 +2567,7 @@ void timerJuego(int valor){
         redibujo=1;
     }
 
+    //actualiza persecucion en sala principal (ente de grieta y figura oscura)
     if(zonaActual==1 && juegoTerminado==0){
         NodoProyectil *actual=listaProyectiles;
         while(actual!=NULL){
@@ -2459,16 +2577,11 @@ void timerJuego(int valor){
                     if(actual->aturdidoTimer<0.0f) actual->aturdidoTimer=0.0f;
                     redibujo=1;
                 }else{
-                    float rapidez=enteOscSalaActivo ? 0.011f : 0.009f;
+                    float rapidez=enteOscSalaActivo ? 0.011f : 0.020f;
                     float dx=camX-actual->x;
                     float dz=camZ-actual->z;
                     float dist=sqrtf(dx*dx+dz*dz);
-                    if(dist>0.001f){
-                        actual->vx=(dx/dist)*rapidez;
-                        actual->vz=(dz/dist)*rapidez;
-                    }
-                    actual->x+=actual->vx;
-                    actual->z+=actual->vz;
+                    avanzarConGrafo(1, &actual->x, &actual->z, camX, camZ, rapidez);
                     actual->emergencia+=0.025f;
                     if(actual->emergencia>1.0f) actual->emergencia=1.0f;
                     actual->faseAnim+=0.14f;
@@ -2494,10 +2607,7 @@ void timerJuego(int valor){
                 float dx=camX-enteOscSalaX;
                 float dz=camZ-enteOscSalaZ;
                 float dist=sqrtf(dx*dx+dz*dz);
-                if(dist>0.001f){
-                    enteOscSalaX+=(dx/dist)*0.0085f;
-                    enteOscSalaZ+=(dz/dist)*0.0085f;
-                }
+                avanzarConGrafo(1, &enteOscSalaX, &enteOscSalaZ, camX, camZ, 0.022f);
                 enteOscSalaFase+=0.12f;
                 redibujo=1;
 
@@ -2509,6 +2619,7 @@ void timerJuego(int valor){
                 }
             }
         }
+    //actualiza persecucion de la entidad dentro del cuarto oscuro
     }else if(zonaActual==2 && enteOscActivo && juegoTerminado==0){
         int puedePerseguir=(totalVelas>=2 || aceptacionActiva);
         if(!puedePerseguir || keypadAbierto || revelacionActiva || esperarClicRealidad){
@@ -2525,10 +2636,7 @@ void timerJuego(int valor){
             float dx=camX-enteOscX;
             float dz=camZ-enteOscZ;
             float dist=sqrtf(dx*dx+dz*dz);
-            if(dist>0.001f){
-                enteOscX+=(dx/dist)*rapidez;
-                enteOscZ+=(dz/dist)*rapidez;
-            }
+            avanzarConGrafo(2, &enteOscX, &enteOscZ, camX, camZ, rapidez);
             enteOscEmerg+=0.025f;
             if(enteOscEmerg>1.0f) enteOscEmerg=1.0f;
             enteOscFase+=0.12f;
@@ -2553,6 +2661,7 @@ void timerJuego(int valor){
     glutTimerFunc(16, timerJuego, 0);
 }
 
+//ajusta la proyeccion perspectiva al redimensionar la ventana
 static void reshape(int ancho, int alto){
     if(alto==0) alto=1;
     anchoVentana=ancho;
@@ -2564,85 +2673,7 @@ static void reshape(int ancho, int alto){
     glMatrixMode(GL_MODELVIEW);
 }
 
-//resuelve el uso del espejo, marcas del muro o velas en la zona oscura
-void inteRoomOscuro(void){
-    float dxEsp=camX-espejoFinalX;
-    float dzEsp=camZ-espejoFinalZ;
-    float distEsp=sqrtf(dxEsp*dxEsp+dzEsp*dzEsp);
-
-    if(totalVelas>=4 && !papelOscuroEnInventario){
-        encolarAviso("Pulsa [V] primero para recoger la nota que dejaron las velas.");
-        return;
-    }
-
-    if(totalVelas>=4 && distEsp<=3.8f){
-        if(!espejoListo){
-            modoKeypad7003=1;
-            codigoIngresado[0]='\0';
-            keypadAbierto=1;
-            encolarAviso("Introduce la combinacion anotada para abrir el espejo.");
-        }else if(!altarLiberado){
-            altarLiberado=1;
-            rostroVisibleEspejo=1;
-            auraDarkholdActiva=1;
-            AuraRoja=4.5f;
-            shakeTimer=0.70f;
-            shakeIntensidad=0.06f;
-            revelacionActiva=1;
-            pasoRevelacion=0;
-            avanzarRev();
-            encolarAviso("El cristal se abre y muestra tu verdad.");
-        }else{
-            otorgarLlave();
-            encolarAviso("La salida del pasillo ya esta abierta.");
-        }
-        return;
-    }
-
-    for(int s=0; s<4; s++){
-        float dx=camX-simbolosPos[s][0];
-        float dz=camZ-simbolosPos[s][1];
-        if(sqrtf(dx*dx+dz*dz)<=1.8f){
-            if(!simbolosVistos[s]){
-                simbolosVistos[s]=1;
-                totalSimbolos++;
-            }
-            char l1[120], l2[120];
-            snprintf(l1, sizeof(l1), "Marca [%d/4] grabada en el muro: '%s'.",
-                     totalSimbolos, simbolosEtiqueta[s]);
-            snprintf(l2, sizeof(l2), "Velas encendidas: %d/4. Busca las llamas con [O].",
-                     totalVelas);
-            abrirDialogo("MARCA EN LA PIEDRA", l1, l2, 0);
-            encolarAviso("Marca de piedra registrada.");
-            return;
-        }
-    }
-
-    for(int i=0; i<4; i++){
-        float dx=camX-velasPos[i][0];
-        float dz=camZ-velasPos[i][1];
-        if(sqrtf(dx*dx+dz*dz)<=2.1f){
-            if(!velasEncendidas[i]){
-                velaActiva=i;
-                ultimoResultadoPregunta=0;
-                encolarAviso("Responde (1, 2 o 3) para encender esta vela.");
-            }else{
-                encolarAviso("Esta vela ya esta encendida.");
-            }
-            return;
-        }
-    }
-
-    if(distEsp<=4.2f){
-        char faltan[120];
-        snprintf(faltan, sizeof(faltan), "Aun faltan llamas por despertar (%d/4).", totalVelas);
-        encolarAviso(faltan);
-        return;
-    }
-
-    encolarAviso("Acercate a una vela para encenderla o ve hacia el espejo.");
-}
-
+//atiende las entradas del teclado para movimiento, pausa e interacciones
 void keyboard(unsigned char tecla, int x, int y){
     (void)x; (void)y;
     if(tecla==27){
@@ -2661,6 +2692,23 @@ void keyboard(unsigned char tecla, int x, int y){
         return;
     }
 
+    if(tecla=='p' || tecla=='P'){
+        if(!juegoPausado && zonaActual==1 && tieneLlave && estaFrenteAObjeto(3.6f, -tamSala+0.14f, 3.4f)){
+            intentarAbrirPuertaProhibida();
+            glutPostRedisplay();
+            return;
+        }
+        juegoPausado=!juegoPausado;
+        encolarAviso(juegoPausado ? "Juego en pausa. Pulsa [P] para continuar." : "Juego reanudado.");
+        glutPostRedisplay();
+        return;
+    }
+
+    if(juegoPausado){
+        glutPostRedisplay();
+        return;
+    }
+
     if(hojaCodigoVisible){
         if(tecla=='c' || tecla=='C' || tecla==13 || tecla==10){
             hojaCodigoVisible=0;
@@ -2675,6 +2723,7 @@ void keyboard(unsigned char tecla, int x, int y){
         return;
     }
 
+    //evalua respuestas [1-3] cuando un acertijo de vela esta activo
     if(velaActiva>=0){
         if(tecla=='c' || tecla=='C'){
             velaActiva=-1;
@@ -2721,13 +2770,6 @@ void keyboard(unsigned char tecla, int x, int y){
         case ' ':
             PoderAct();
             break;
-        case 'p': case 'P':
-            if(zonaActual==1 && estaFrenteAObjeto(3.6f, -tamSala+0.14f, 3.4f)){
-                intentarAbrirPuertaProhibida();
-            }else if(zonaActual==1 && tieneLlave){
-                encolarAviso("Ponte frente a la puerta sellada y pulsa [P].");
-            }
-            break;
         case 'n': case 'N':
             if(papelCodigoEnInventario || papelOscuroEnInventario) hojaCodigoVisible=!hojaCodigoVisible;
             break;
@@ -2735,6 +2777,7 @@ void keyboard(unsigned char tecla, int x, int y){
             if(zonaActual==2 && totalVelas>=4 && !papelOscuroEnInventario){
                 papelOscuroEnInventario=1;
                 hojaCodigoVisible=1;
+                actualizarRutaJugadorGrafo();
                 abrirDialogo("NOTA REVELADA",
                              "Las cuatro llamas dejan al descubierto una nota.",
                              "Llevala al espejo y pulsa [O] para probar la combinacion.", 2);
@@ -2746,6 +2789,7 @@ void keyboard(unsigned char tecla, int x, int y){
                 papelCodigoEnInventario=1;
                 hojaCodigoVisible=1;
                 AuraRoja=3.5f;
+                actualizarRutaJugadorGrafo();
                 abrirDialogo("OFRENDA EN EL ESPEJO",
                              "El cristal acepta lo que reuniste en la sala.",
                              "Una nota queda en tu poder; revisala con [N] si lo necesitas.", 2);
@@ -2767,6 +2811,7 @@ void keyboard(unsigned char tecla, int x, int y){
             float dxL=camX-(-1.4f), dzL=camZ-(-1.0f);
             if(zonaActual==1 && !tieneDarkhold && sqrtf(dxL*dxL+dzL*dzL)<=2.4f){
                 tieneDarkhold=1; rostroVisibleEspejo=1; cargarDarkhold();
+                actualizarRutaJugadorGrafo();
                 abrirDialogo("EL DARKHOLD",
                              "Al abrir el tomo, el espejo parece cobrar vida.",
                              "Una mirada te sigue desde el cristal.", 0);
@@ -2828,6 +2873,7 @@ void keyboard(unsigned char tecla, int x, int y){
         balanceoPaso3P=sinf(pasoAnim3P);
     }
 
+    //aplica colisiones de limites y transiciones de zona entre sala y cuarto oscuro
     if(zonaActual==1){
         if(puertaTraseraAbierta && !tieneLlave && !puertaProhibidaAbierta && nz>=tamSala-0.65f && fabsf(nx)<=0.95f){
             iniciarCuartoOscuro();
@@ -2845,8 +2891,10 @@ void keyboard(unsigned char tecla, int x, int y){
         if(nx>tamSala-0.5f) nx=tamSala-0.5f;
         if(nz>tamSala-0.5f) nz=tamSala-0.5f;
         camX=nx; camZ=nz;
+        actualizarRutaJugadorGrafo();
     }else if(!hayMuroOscuro(nx, nz)){
         camX=nx; camZ=nz;
+        actualizarRutaJugadorGrafo();
         if(puertaOscuraAbierta && camZ>=13.0f && fabsf(camX)<=0.92f){
             zonaActual=1;
             apilarZona(1);
@@ -2862,6 +2910,7 @@ void keyboard(unsigned char tecla, int x, int y){
             enteOscSalaFase=0.0f;
             enteOscSalaAturdido=0.0f;
             activarGrieta(1);
+            actualizarRutaJugadorGrafo();
             abrirDialogo("DE VUELTA EN LA SALA",
                          "La sombra cruzo el umbral detras de ti.",
                          "Corre hacia la puerta sellada y usa [P] con la llave.", 1);
@@ -2875,15 +2924,17 @@ void keyboard(unsigned char tecla, int x, int y){
             pistaEspejoDada=1;
             abrirDialogo("ESPEJO DE CENIZAS",
                          "Alguien te dejo aqui hace tiempo.",
-                         "¿Donde solias descansar en esta habitacion?.", 0);
+                         "¿Donde solias descansar en esta habitacion?", 0);
             encolarAviso("Hay un detalle esperando en el sofa.");
         }
     }
     glutPostRedisplay();
 }
 
+//controla la rotacion de camara con las flechas de direccion
 void specialKeys(int key, int x, int y){
     (void)x; (void)y;
+    if(juegoPausado) return;
     if(key==GLUT_KEY_RIGHT) giroY-=5.0f;
     else if(key==GLUT_KEY_LEFT) giroY+=5.0f;
     else if(key==GLUT_KEY_UP) giroX+=5.0f;
@@ -2910,6 +2961,7 @@ void validarClaveKeypad(void){
             codigoIngresado[0]='\0';
             revelacionActiva=1;
             pasoRevelacion=0;
+            actualizarRutaJugadorGrafo();
             avanzarRev();
             encolarAviso("El espejo cede y comienza a hablar.");
         }else{
@@ -2924,6 +2976,7 @@ void validarClaveKeypad(void){
         keypadAbierto=0;
         codigoIngresado[0]='\0';
         activarGrieta(0);
+        actualizarRutaJugadorGrafo();
         encolarAviso("El cerrojo cede y algo despierta tras la grieta.");
     }else{
         codigoIngresado[0]='\0';
@@ -2931,6 +2984,7 @@ void validarClaveKeypad(void){
     }
 }
 
+//procesa los clics sobre las teclas del panel numerico
 void manejarClicKeypad(float fx, float my){
     float cx=(float)anchoVentana*0.5f;
     float cy=(float)altoVentana*0.5f;
@@ -2946,7 +3000,7 @@ void manejarClicKeypad(float fx, float my){
     }
 
     float kx=px+72.0f, ky=py+26.0f, kw=216.0f, kh=355.0f;
-    float dispY=ky+kh-76.0f, dispH=42.0f;
+    float dispY=ky+kh-76.0f;
     float btnW=54.0f, btnH=44.0f, sepX=12.0f, sepY=10.0f;
     float startX=kx+15.0f;
     float startY=dispY-btnH-18.0f;
@@ -2986,9 +3040,11 @@ void manejarClicKeypad(float fx, float my){
     }
 }
 
+//atiende los clics del raton sobre la interfaz, inventario y cuestionarios
 void mouse(int boton, int estado, int x, int y){
     if(boton==GLUT_LEFT_BUTTON){
         if(estado==GLUT_DOWN){
+            if(juegoPausado) return;
             float my=(float)(altoVentana-y);
             float fx=(float)x;
 
@@ -3055,6 +3111,7 @@ void mouse(int boton, int estado, int x, int y){
                 return;
             }
 
+            //detecta clics en las casillas del inventario superior derecho
             float casTam=28.0f, sep=4.0f, pad=6.0f;
             float panelW=pad*2.0f + 6.0f*casTam + 5.0f*sep;
             float panelH=pad*2.0f + casTam;
@@ -3086,6 +3143,7 @@ void mouse(int boton, int estado, int x, int y){
                 return;
             }
 
+            //evalua seleccion de opcion con clic sobre el pergamino de pregunta
             NodoPregunta *nodo=preguntaActiva();
             if(nodo!=NULL){
                 float px=(float)anchoVentana*0.14f;
@@ -3127,6 +3185,7 @@ void mouse(int boton, int estado, int x, int y){
                                     ultimoResultadoPregunta=0;
                                     pistaDarkholdTimer=0.0f;
                                     ActExpEspej();
+                                    actualizarRutaJugadorGrafo();
                                     historyPregunta(etapa);
                                 }
                             }
@@ -3149,7 +3208,9 @@ void mouse(int boton, int estado, int x, int y){
     }
 }
 
+//gira la vista al arrastrar el raton con el boton izquierdo presionado
 void mouseMov(int x, int y){
+    if(juegoPausado) return;
     if(mousePresionadoJuego){
         giroY-=(float)(x-prevMouseXJuego)*0.45f;
         giroX-=(float)(y-prevMouseYJuego)*0.45f;
@@ -3161,12 +3222,14 @@ void mouseMov(int x, int y){
     }
 }
 
+//punto de entrada e inicializacion de OpenGL, GLUT y recursos
 int main(int argc, char **argv){
     glutInit(&argc, argv);
     glutInitDisplayMode(GLUT_DOUBLE|GLUT_RGB|GLUT_DEPTH);
     glutInitWindowSize(anchoVentana, altoVentana);
     glutCreateWindow("Umbral de Cenizas");
 
+    //habilita prueba de profundidad, normales unitarias, sombreado suave y dos luces
     glEnable(GL_DEPTH_TEST); glEnable(GL_NORMALIZE); glShadeModel(GL_SMOOTH);
     glClearColor(0.46f, 0.42f, 0.52f, 1.0f);
     glEnable(GL_LIGHTING); glEnable(GL_LIGHT0); glEnable(GL_LIGHT1);
@@ -3175,7 +3238,16 @@ int main(int argc, char **argv){
     glLightfv(GL_LIGHT0, GL_SPECULAR, sala_light_specular);
     glLightfv(GL_LIGHT1, GL_AMBIENT, spot_ambient);
     glLightfv(GL_LIGHT1, GL_DIFFUSE, spot_diffuse);
+
+    //inicializa estado, grafo de navegacion y texturas procedurales y externas
+    initCierre();
+    inicializarGrafoRutas();
+    actualizarRutaJugadorGrafo();
+    cargarTexturaProcedural();
+    cargarTexturasCuartoOscuro();
     cargarTexturaLiberacion();
+
+    //registra callbacks de renderizado, entrada y bucle principal
     glutDisplayFunc(display);
     glutReshapeFunc(reshape);
     glutKeyboardFunc(keyboard);
