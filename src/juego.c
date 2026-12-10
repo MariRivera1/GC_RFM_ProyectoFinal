@@ -24,7 +24,7 @@ typedef struct{
     int tope;
 }PilaPasos;
 
-typedef struct{
+typedef struct{ 
     int cargas[MAX_USOS_DARKHOLD];
     int tope;
 }PilaDarkhold;
@@ -65,7 +65,7 @@ static int anchoVentana=1024, altoVentana=640;
 static int zonaActual=1;
 static int mousePresionado=0, prevMouseX=0, prevMouseY=0;
 
-//HUD de vida, energia, luz roja del espejo y hoja de codigo
+//BARRA de vida, energia, luz roja del espejo y hoja de codigo
 static int vidaJugador=100;
 static int maxVidaJugador=100;
 static int energiaJugador=100;
@@ -102,6 +102,11 @@ static int totalSimbolos=0;
 static int enteOscActivo=0;
 static float enteOscX=0.0f, enteOscZ=9.2f, enteOscEmerg=0.0f, enteOscFase=0.0f, enteOscAturdido=0.0f;
 static int espejoListo=0;
+static int altarLiberado=0;
+static int revelacionActiva=0;
+static int pasoRevelacion=0; //0=inactiva, 1=enojado, 2=triste, 3=serio, 4=feliz
+static void ActExpEspej(void);
+static void avanzarRev(void);
 
 //caja de dialogo
 static int dialogoActivo=0;
@@ -294,6 +299,13 @@ static void abrirDialogo(const char *titulo, const char *t1, const char *t2, int
 
 static void ActExpEspej(void){
     if(!rostroVisibleEspejo) return;
+    if(revelacionActiva){
+        if(pasoRevelacion==1) establecerExpresionVillanoEspejo(2);      // enojado
+        else if(pasoRevelacion==2) establecerExpresionVillanoEspejo(3); // triste
+        else if(pasoRevelacion==3) establecerExpresionVillanoEspejo(0); // serio
+        else if(pasoRevelacion>=4) establecerExpresionVillanoEspejo(1); // feliz
+        return;
+    }
     if(auraDarkholdActiva || AuraRoja>0.0f){
         establecerExpresionVillanoEspejo(2);
     }else if(nivelGrietaVisual>0){
@@ -451,23 +463,57 @@ static void encenderVela(int idx){
     }
 
     if(totalVelas==1){
+        rostroVisibleEspejo=1;
+        ActExpEspej();
         shakeTimer=0.45f;
         shakeIntensidad=0.035f;
         abrirDialogo("1.A VELA ENCENDIDA",
-                     "El ente aparece en la oscuridad, pero aun no avanza.",
+                     "Un rostro aparece en el espejo. El ente surge en la oscuridad.",
                      "Enciende las demas velas con [O].", 0);
-        encolarAviso("1.a vela encendida: aparece el ente.");
+        encolarAviso("1.a vela: aparece la cara en el espejo.");
     }else if(totalVelas<4){
         shakeTimer=0.45f;
         shakeIntensidad=0.04f;
         encolarAviso("Vela encendida: el ente avanza lento.");
     }else{
+        rostroVisibleEspejo=1;
+        auraDarkholdActiva=1;
+        AuraRoja=4.5f;
+        ActExpEspej();
         shakeTimer=0.60f;
         shakeIntensidad=0.05f;
         abrirDialogo("4/4 VELAS ENCENDIDAS",
-                     "Las 4 velas estan encendidas. Acercate al espejo y pulsa [O].",
-                     "Ingresa el codigo en el espejo-Revisa el inventario", 0);
-        encolarAviso("4/4 velas listas! Ve al espejo y pulsa [O] para ingresar el codigo.");
+                     "El aura roja rodea la cara en el espejo. Ve al espejo y pulsa [O].",
+                     "Ingresa el codigo y luego pulsa [O] de nuevo para liberar el altar.", 0);
+        encolarAviso("4/4 velas: aura + cara listas. Pulsa [O] en el espejo.");
+    }
+}
+
+static void avanzarRev(void){
+    pasoRevelacion++;
+    ActExpEspej();
+
+    if(pasoRevelacion==1){
+        abrirDialogo("REVELACION (1/4)",
+                     "¿Todavia no lo entiendes?",
+                     "Pulsa [Enter] o [O] para continuar.", 1);
+    }else if(pasoRevelacion==2){
+        abrirDialogo("REVELACION (2/4)",
+                     "Yo soy tu... la parte que intentaste silenciar.",
+                     "Pulsa [Enter] o [O] para continuar.", 1);
+    }else if(pasoRevelacion==3){
+        abrirDialogo("REVELACION (3/4)",
+                     "Fuiste tu quien cerro estas puertas y levanto estos muros.",
+                     "Recuerdos en cadenas y miedos en muros. [Enter] o [O].", 1);
+    }else if(pasoRevelacion==4){
+        abrirDialogo("REVELACION (4/4)",
+                     "La prision eres tu... y solo tu puedes liberarte.",
+                     "Enfrentate a ti mismo... o permanece aqui para siempre.", 1);
+    }else{
+        revelacionActiva=0;
+        pasoRevelacion=0;
+        dialogoActivo=0;
+        encolarAviso("Revelacion completada.");
     }
 }
 
@@ -1357,6 +1403,7 @@ static void cuartoOscuro(void){
     }
 
     espejo(espejoFinalX, 1.95f, espejoFinalZ);
+    rostroEnEspejo(espejoFinalX, 1.95f, espejoFinalZ);
     auraEspejo(espejoFinalX, 1.95f, espejoFinalZ);
     renderEnteOscuro();
 }
@@ -1744,10 +1791,26 @@ static void inteRoomOscuro(void){
     float distEsp=sqrtf(dxEsp*dxEsp+dzEsp*dzEsp);
 
     if(totalVelas>=4 && distEsp<=3.8f){
-        modoKeypad7003=1;
-        codigoIngresado[0]='\0';
-        keypadAbierto=1;
-        encolarAviso("Espejo listo: LIBERAME.");
+        if(!espejoListo){
+            modoKeypad7003=1;
+            codigoIngresado[0]='\0';
+            keypadAbierto=1;
+            encolarAviso("Espejo listo: LIBERAME.");
+        }else if(!altarLiberado){
+            altarLiberado=1;
+            enteOscActivo=0;
+            rostroVisibleEspejo=1;
+            auraDarkholdActiva=1;
+            AuraRoja=4.5f;
+            shakeTimer=0.70f;
+            shakeIntensidad=0.06f;
+            revelacionActiva=1;
+            pasoRevelacion=0;
+            avanzarRev();
+            encolarAviso("Altar liberado: lee el espejo con [Enter] u [O].");
+        }else{
+            encolarAviso("El altar ya esta liberado.");
+        }
         return;
     }
 
@@ -1883,10 +1946,13 @@ static void keyboard(unsigned char tecla, int x, int y){
             break;
         case 'z': case 'Z': giroX+=2.5f; if(giroX>60.0f) giroX=60.0f; break;
         case 'x': case 'X': giroX-=2.5f; if(giroX<-60.0f) giroX=-60.0f; break;
+
         case 13: case 10:
-            if(dialogoActivo) dialogoActivo=0;
+            if(revelacionActiva) avanzarRev();
+            else if(dialogoActivo) dialogoActivo=0;
             else desencolarAviso();
             break;
+
         case 'f': case 'F': {
             float dxLibro=camX-(-1.4f), dzLibro=camZ-(-1.0f);
             if(zonaActual==1 && !tieneDarkhold && sqrtf(dxLibro*dxLibro+dzLibro*dzLibro)<=2.4f){
@@ -1904,7 +1970,8 @@ static void keyboard(unsigned char tecla, int x, int y){
         }
         case 'o': case 'O': {
             if(zonaActual==2){
-                inteRoomOscuro();
+                if(revelacionActiva)avanzarRev();
+                    else inteRoomOscuro();
                 break;
             }
 
@@ -2017,16 +2084,20 @@ static void validarClaveKeypad(void){
     if(modoKeypad7003){
         if(strcmp(codigoIngresado, "7003")==0){
             espejoListo=1;
+            altarLiberado=1;
+            enteOscActivo=0;
+            rostroVisibleEspejo=1;
+            auraDarkholdActiva=1;
             AuraRoja=4.5f;
-            shakeTimer=0.65f;
-            shakeIntensidad=0.05f;
+            shakeTimer=0.70f;
+            shakeIntensidad=0.06f;
             keypadAbierto=0;
             modoKeypad7003=0;
             codigoIngresado[0]='\0';
-            abrirDialogo("ESPEJO DESBLOQUEADO",
-                         "Ingresaste el codigo en el espejo del cuarto oscuro.",
-                         "El espejo responde al codigo.", 0);
-            encolarAviso("Codigo aceptado en el espejo.");
+            revelacionActiva=1;
+            pasoRevelacion=0;
+            avanzarRev();
+            encolarAviso("Clave 7003 aceptada: revelacion iniciada.");
         }else{
             codigoIngresado[0]='\0';
             encolarAviso("Clave incorrecta.");
