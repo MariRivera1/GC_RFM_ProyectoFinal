@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
+#include "protagonista.h"
 
 #define PI 3.14159265f
 #define MAX_COLA 10
@@ -107,6 +108,15 @@ static int revelacionActiva=0;
 static int pasoRevelacion=0; //0=inactiva, 1=enojado, 2=triste, 3=serio, 4=feliz
 static void ActExpEspej(void);
 static void avanzarRev(void);
+static int aceptacionActiva=0;
+static int terceraPersonaActiva=0;
+static float distCam3P=2.2f;
+float rotCuerpo3P=180.0f;
+float pasoAnim3P=0.0f;
+float balanceoPaso3P=0.0f;
+
+static void material(float ar, float ag, float ab, float dr, float dg, float db, float sr, float sg, float sb, float brillo);
+static void caja(float x, float y, float z, float ancho, float alto, float prof);
 
 //caja de dialogo
 static int dialogoActivo=0;
@@ -491,29 +501,42 @@ static void encenderVela(int idx){
 
 static void avanzarRev(void){
     pasoRevelacion++;
-    ActExpEspej();
 
     if(pasoRevelacion==1){
+        ActExpEspej();
         abrirDialogo("REVELACION (1/4)",
                      "¿Todavia no lo entiendes?",
                      "Pulsa [Enter] o [O] para continuar.", 1);
     }else if(pasoRevelacion==2){
+        ActExpEspej();
         abrirDialogo("REVELACION (2/4)",
                      "Yo soy tu... la parte que intentaste silenciar.",
                      "Pulsa [Enter] o [O] para continuar.", 1);
     }else if(pasoRevelacion==3){
+        ActExpEspej();
         abrirDialogo("REVELACION (3/4)",
                      "Fuiste tu quien cerro estas puertas y levanto estos muros.",
                      "Recuerdos en cadenas y miedos en muros. [Enter] o [O].", 1);
     }else if(pasoRevelacion==4){
+        ActExpEspej();
         abrirDialogo("REVELACION (4/4)",
                      "La prision eres tu... y solo tu puedes liberarte.",
                      "Enfrentate a ti mismo... o permanece aqui para siempre.", 1);
+    }else if(pasoRevelacion==5){
+        revelacionActiva=0;
+        aceptacionActiva=1;
+        terceraPersonaActiva=1;
+        rotCuerpo3P=180.0f;
+        rostroVisibleEspejo=1;
+        establecerExpresionVillanoEspejo(0); // rostro serio
+        abrirDialogo("ACEPTACION",
+                     "Acepto lo que fui... y el peso de mi pasado.",
+                     "Muevete con WASD o gira la camara para verte.", 1);
+        encolarAviso("Aceptacion completada: tercera persona activa.");
     }else{
         revelacionActiva=0;
         pasoRevelacion=0;
         dialogoActivo=0;
-        encolarAviso("Revelacion completada.");
     }
 }
 
@@ -639,7 +662,7 @@ static void historyPregunta(int etapa){
         encolarAviso("La grieta se abre. Revisa la cortina izquierda.");
     }else if(etapa==2){
         historyLista("HISTORIA II",
-                     "Te encerraron por miedo cuando tu poder despertó.",
+                     "Te encerraron por miedo cuando tu poder desperto.",
                      "Desde entonces las paredes guardan tu encierro.");
         encolarAviso("La grieta crece. Revisa el cuadro de la pared.");
     }else if(etapa==3){
@@ -1349,7 +1372,7 @@ static void renderEnteOscuro(void){
         if(enteOscAturdido>0.0f) glColor3f(1.0f, 0.78f, 0.22f);
         else glColor3f(1.0f, 0.15f, 0.22f);
         glPushMatrix(); glTranslatef(-0.06f, 1.28f+osc, 0.15f); glutSolidSphere(0.032f, 10, 10); glPopMatrix();
-        glPushMatrix(); glTranslatef(0.06f, 1.28f+osc, 0.15f); glutSolidSphere(0.032f, 10, 10); glPopMatrix();
+        glPushMatrix(); glTranslatef( 0.06f, 1.28f+osc, 0.15f); glutSolidSphere(0.032f, 10, 10); glPopMatrix();
         glEnable(GL_LIGHTING);
     glPopMatrix();
 }
@@ -1405,6 +1428,9 @@ static void cuartoOscuro(void){
     espejo(espejoFinalX, 1.95f, espejoFinalZ);
     rostroEnEspejo(espejoFinalX, 1.95f, espejoFinalZ);
     auraEspejo(espejoFinalX, 1.95f, espejoFinalZ);
+    if(terceraPersonaActiva){
+        cuerpoProtagonista3P(camX, 0.0f, camZ, rotCuerpo3P);
+    }
     renderEnteOscuro();
 }
 
@@ -1566,7 +1592,11 @@ static void sala(void){
     cuadro(-2.5f, 2.05f, tamSala-0.13f, 180.0f);
     planta(2.6f, tamSala-0.55f); 
     planta(tamSala-0.55f, 1.8f);
+    if(terceraPersonaActiva){
+        cuerpoProtagonista3P(camX, 0.0f, camZ, rotCuerpo3P);
+    }
     renderEnteGrieta();
+
 }
 
 //escena y texto
@@ -1583,9 +1613,18 @@ static void display(void){
     }
 
     float angY=giroY*(PI/180.0f), angX=giroX*(PI/180.0f), dirX=-sinf(angY), dirZ=-cosf(angY);
-    gluLookAt(camX+shakeX, camY+shakeY, camZ,
-              camX+dirX*cosf(angX), camY+sinf(angX), camZ+dirZ*cosf(angX),
-              0.0f, 1.0f, 0.0f);
+    if(terceraPersonaActiva){
+        float eyeX=camX - dirX*distCam3P + shakeX;
+        float eyeY=camY + 0.45f - sinf(angX)*1.1f + shakeY;
+        float eyeZ=camZ - dirZ*distCam3P;
+        gluLookAt(eyeX, eyeY, eyeZ,
+                  camX + dirX*1.2f, camY + 0.15f + sinf(angX)*1.2f, camZ + dirZ*1.2f,
+                  0.0f, 1.0f, 0.0f);
+    }else{
+        gluLookAt(camX+shakeX, camY+shakeY, camZ,
+                  camX+dirX*cosf(angX), camY+sinf(angX), camZ+dirZ*cosf(angX),
+                  0.0f, 1.0f, 0.0f);
+    }
 
     GLfloat spotDinamico[]={0.95f, 0.25f, 0.32f, 1.0f};
     if(auraDarkholdActiva || AuraRoja>0.0f){
@@ -1760,6 +1799,12 @@ static void timerJuego(int valor){
         }
     }
 
+    if(terceraPersonaActiva){
+        balanceoPaso3P*=0.85f;
+        if(fabsf(balanceoPaso3P)<0.01f) balanceoPaso3P=0.0f;
+        redibujo=1;
+    }
+
     if(redibujo) glutPostRedisplay();
     glutTimerFunc(16, timerJuego, 0);
 }
@@ -1885,8 +1930,8 @@ static void keyboard(unsigned char tecla, int x, int y){
             velaActiva=-1;
             ultimoResultadoPregunta=0;
         }else if(tecla=='1' || tecla=='2' || tecla=='3'){
-            int elegida=tecla-'0';
-            if(elegida==preguntasVelas[velaActiva].respuestaCorrecta){
+            int sel=tecla-'0';
+            if(sel==preguntasVelas[velaActiva].respuestaCorrecta){
                 int vIdx=velaActiva;
                 velaActiva=-1;
                 ultimoResultadoPregunta=0;
@@ -1910,13 +1955,13 @@ static void keyboard(unsigned char tecla, int x, int y){
     }
 
     float angY=giroY*(PI/180.0f), dirX=-sinf(angY), dirZ=-cosf(angY), ladoX=cosf(angY), ladoZ=-sinf(angY), vel=0.16f;
-    float nuevaX=camX, nuevaZ=camZ;
+    float nx=camX, nz=camZ;
 
     switch(tecla){
-        case 'w': case 'W': nuevaX+=dirX*vel; nuevaZ+=dirZ*vel; break;
-        case 's': case 'S': nuevaX-=dirX*vel; nuevaZ-=dirZ*vel; break;
-        case 'd': case 'D': nuevaX+=ladoX*vel; nuevaZ+=ladoZ*vel; break;
-        case 'a': case 'A': nuevaX-=ladoX*vel; nuevaZ-=ladoZ*vel; break;
+        case 'w': case 'W': nx+=dirX*vel; nz+=dirZ*vel; break;
+        case 's': case 'S': nx-=dirX*vel; nz-=dirZ*vel; break;
+        case 'd': case 'D': nx+=ladoX*vel; nz+=ladoZ*vel; break;
+        case 'a': case 'A': nx-=ladoX*vel; nz-=ladoZ*vel; break;
         case 'q': case 'Q': giroY+=3.5f; break;
         case 'e': case 'E': giroY-=3.5f; break;
         case 'r': case 'R':
@@ -1924,9 +1969,7 @@ static void keyboard(unsigned char tecla, int x, int y){
             PoderAct();
             break;
         case 'n': case 'N':
-            if(papelCodigoEnInventario || zonaActual==2){
-                hojaCodigoVisible=!hojaCodigoVisible;
-            }
+            if(papelCodigoEnInventario || zonaActual==2) hojaCodigoVisible=!hojaCodigoVisible;
             break;
         case 'v': case 'V':
             if(zonaActual==1 && monedas>=NUM_MONEDAS_META && !monedasEntregar &&
@@ -1940,9 +1983,8 @@ static void keyboard(unsigned char tecla, int x, int y){
                              "Entregaste las monedas en el espejo.",
                              "El papel con el codigo esta en tu inventario.", 2);
                 encolarAviso("Papel guardado en inventario.");
-            }else if(zonaActual==1 && monedas>=NUM_MONEDAS_META && !monedasEntregar){
+            }else if(zonaActual==1 && monedas>=NUM_MONEDAS_META && !monedasEntregar)
                 encolarAviso("Colocate frente al espejo y pulsa [V].");
-            }
             break;
         case 'z': case 'Z': giroX+=2.5f; if(giroX>60.0f) giroX=60.0f; break;
         case 'x': case 'X': giroX-=2.5f; if(giroX<-60.0f) giroX=-60.0f; break;
@@ -1954,31 +1996,27 @@ static void keyboard(unsigned char tecla, int x, int y){
             break;
 
         case 'f': case 'F': {
-            float dxLibro=camX-(-1.4f), dzLibro=camZ-(-1.0f);
-            if(zonaActual==1 && !tieneDarkhold && sqrtf(dxLibro*dxLibro+dzLibro*dzLibro)<=2.4f){
+            float dxL=camX-(-1.4f), dzL=camZ-(-1.0f);
+            if(zonaActual==1 && !tieneDarkhold && sqrtf(dxL*dxL+dzL*dzL)<=2.4f){
                 tieneDarkhold=1; rostroVisibleEspejo=1; cargarDarkhold();
                 abrirDialogo("EL DARKHOLD",
                              "Abriste el libro y el espejo tiene vida.",
                              "Un reflejo te observa desde el cristal.", 0);
                 encolarAviso("Darkhold obtenido.");
-            }else if(zonaActual==2){
-                inteRoomOscuro();
-            }else if(!tieneDarkhold){
-                encolarAviso("Acercate a la mesita.");
-            }
+            }else if(zonaActual==2) inteRoomOscuro();
+            else if(!tieneDarkhold) encolarAviso("Acercate a la mesita.");
             break;
         }
         case 'o': case 'O': {
             if(zonaActual==2){
-                if(revelacionActiva)avanzarRev();
-                    else inteRoomOscuro();
+                if(revelacionActiva) avanzarRev();
+                else inteRoomOscuro();
                 break;
             }
 
             if(estaFrenteAObjeto(0.0f, tamSala-0.14f, 3.0f)){
-                if(puertaTraseraAbierta){
-                    iniciarCuartoOscuro();
-                }else{
+                if(puertaTraseraAbierta) iniciarCuartoOscuro();
+                else{
                     modoKeypad7003=0;
                     codigoIngresado[0]='\0';
                     keypadAbierto=1;
@@ -1988,48 +2026,29 @@ static void keyboard(unsigned char tecla, int x, int y){
             }
 
             if(!preguntaSalaResuelta){
-                if(estaFrenteAObjeto(-5.45f, 1.9f, 3.2f)){
-                    papelActivo=1;
-                    ultimoResultadoPregunta=0;
-                }else{
-                    encolarAviso("Ve frente al sofa de la sala.");
-                }
+                if(estaFrenteAObjeto(-5.45f, 1.9f, 3.2f)){ papelActivo=1; ultimoResultadoPregunta=0; }
+                else encolarAviso("Ve frente al sofa de la sala.");
             }else if(!preguntaCortinaResuelta){
-                if(estaFrenteAObjeto(-tamSala+0.13f, -3.5f, 3.0f)){
-                    papelActivo=2;
-                    ultimoResultadoPregunta=0;
-                }else{
-                    encolarAviso("Ve frente a la cortina izquierda.");
-                }
+                if(estaFrenteAObjeto(-tamSala+0.13f, -3.5f, 3.0f)){ papelActivo=2; ultimoResultadoPregunta=0; }
+                else encolarAviso("Ve frente a la cortina izquierda.");
             }else if(!preguntaCuadroResuelta){
-                if(estaFrenteAObjeto(-2.5f, tamSala-0.13f, 3.0f)){
-                    papelActivo=3;
-                    ultimoResultadoPregunta=0;
-                }else{
-                    encolarAviso("Ve frente al cuadro de la pared.");
-                }
+                if(estaFrenteAObjeto(-2.5f, tamSala-0.13f, 3.0f)){ papelActivo=3; ultimoResultadoPregunta=0; }
+                else encolarAviso("Ve frente al cuadro de la pared.");
             }else if(!preguntaCactusResuelta){
                 if(estaFrenteAObjeto(2.6f, tamSala-0.55f, 3.2f) || estaFrenteAObjeto(tamSala-0.55f, 1.8f, 3.2f)){
                     papelActivo=4;
                     ultimoResultadoPregunta=0;
-                }else{
-                    encolarAviso("Ve frente al cactus.");
-                }
-            }else if(monedas>=NUM_MONEDAS_META){
-                encolarAviso("Ve al espejo y pulsa [V].");
-            }
+                }else encolarAviso("Ve frente al cactus.");
+            }else if(monedas>=NUM_MONEDAS_META) encolarAviso("Ve al espejo y pulsa [V].");
             break;
         }
         case 'p': case 'P':
             if(zonaActual==1){
-                if(!puertaTraseraAbierta){
-                    encolarAviso("Puerta cerrada.");
-                }else{
-                    iniciarCuartoOscuro();
-                }
+                if(!puertaTraseraAbierta) encolarAviso("Puerta cerrada.");
+                else iniciarCuartoOscuro();
             }else{
                 zonaActual=1; apilarZona(1);
-                camX=0.0f; camZ=3.2f; giroY=0.0f;
+                camX=0.0f; camZ=3.2f; giroY=0.0f; rotCuerpo3P=0.0f;
                 activarGrieta(1);
                 encolarAviso("El ente te espera en la sala.");
             }
@@ -2037,26 +2056,32 @@ static void keyboard(unsigned char tecla, int x, int y){
         case 27: exit(0); break;
     }
 
+    if(nx!=camX || nz!=camZ){
+        float dx=nx-camX, dz=nz-camZ;
+        float ang=atan2f(dx, dz)*(180.0f/PI);
+        rotCuerpo3P=girarHaciaAngulo(rotCuerpo3P, ang, 18.0f);
+        pasoAnim3P+=0.35f;
+        balanceoPaso3P=sinf(pasoAnim3P);
+    }
+
     if(zonaActual==1){
-        if(puertaTraseraAbierta && nuevaZ>=tamSala-0.65f && fabsf(nuevaX)<=0.95f){
+        if(puertaTraseraAbierta && nz>=tamSala-0.65f && fabsf(nx)<=0.95f){
             iniciarCuartoOscuro();
             glutPostRedisplay();
             return;
         }
-        if(nuevaX<-tamSala+0.5f) nuevaX=-tamSala+0.5f;
-        if(nuevaX>tamSala-0.5f) nuevaX=tamSala-0.5f;
-        if(nuevaZ<-tamSala+0.5f) nuevaZ=-tamSala+0.5f;
-        if(nuevaZ>tamSala-0.5f) nuevaZ=tamSala-0.5f;
-        camX=nuevaX; camZ=nuevaZ;
-    }else{
-        if(!hayMuroOscuro(nuevaX, nuevaZ)){
-            camX=nuevaX; camZ=nuevaZ;
-        }
+        if(nx<-tamSala+0.5f) nx=-tamSala+0.5f;
+        if(nx>tamSala-0.5f) nx=tamSala-0.5f;
+        if(nz<-tamSala+0.5f) nz=-tamSala+0.5f;
+        if(nz>tamSala-0.5f) nz=tamSala-0.5f;
+        camX=nx; camZ=nz;
+    }else if(!hayMuroOscuro(nx, nz)){
+        camX=nx; camZ=nz;
     }
 
     if(zonaActual==1 && tieneDarkhold && !pistaEspejoDada){
-        float dxEsp=camX-(-0.2f), dzEsp=camZ-(-tamSala+0.16f);
-        if(sqrtf(dxEsp*dxEsp+dzEsp*dzEsp)<=2.5f){
+        float dxE=camX-(-0.2f), dzE=camZ-(-tamSala+0.16f);
+        if(sqrtf(dxE*dxE+dzE*dzE)<=2.5f){
             pistaEspejoDada=1;
             abrirDialogo("ESPEJO DE CENIZAS",
                          "Alguien te encerro aqui hace tiempo.",
