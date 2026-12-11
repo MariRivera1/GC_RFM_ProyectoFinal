@@ -4,6 +4,10 @@
 *.out
 build/
 
+# Copias temporales de ejecución dentro de bin/
+bin/*.txt
+bin/src/
+
 # Archivos temporales del sistema
 *.zip
 *.tmp

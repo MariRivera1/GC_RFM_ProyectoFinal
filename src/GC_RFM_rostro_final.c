@@ -439,6 +439,16 @@ void mostrarListaNodos(void){//impresion
 //lee vertices.txt 1-si cargo 0-error
 int cargarVertices(const char* archivo){
     FILE* f=fopen(archivo,"r");//leer
+    if(!f){
+        char rutaAlt[240];
+        snprintf(rutaAlt, sizeof(rutaAlt), "src/%s", archivo);
+        f=fopen(rutaAlt,"r");
+    }
+    if(!f){
+        char rutaAlt2[240];
+        snprintf(rutaAlt2, sizeof(rutaAlt2), "../src/%s", archivo);
+        f=fopen(rutaAlt2,"r");
+    }
     if(!f)return 0;//eror/no existe/no puede leer
     for(int i=0;i<TOTAL_PUNTOS;i++){
         //lee en cada linea, ID (int), Nombre (string), X (float) and Y (float)

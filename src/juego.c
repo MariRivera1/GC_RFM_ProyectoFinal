@@ -95,8 +95,8 @@ int mousePresionadoJuego=0, prevMouseXJuego=0, prevMouseYJuego=0;
 //vida, energia, cierre y efectos en pantalla
 int vidaJugador=100; //Es la salud (HP) de la barra roja
 int maxvidaJugador=100;
-int vidasJugador=2; //Son las vidas
-int maxVidasJugador=3;
+int vidasJugador=1; //Son las vidas
+int maxVidasJugador=2;
 int librosJugador=3; //libros jugador--- vida intelectual
 int maxLibrosJugador=3;//Representa la cordura o resistencia mental frente a los acertijos y al libro maldito.
 int energiaJugador=100; //Es la energía (EN) para usar el Darkhold no exceder el uso
@@ -2505,9 +2505,12 @@ void avanzarConGrafo(int zona, float *px, float *pz, float objX, float objZ, flo
     if(dist>0.001f){
         float nx=(*px) + (dx/dist)*rapidez;
         float nz=(*pz) + (dz/dist)*rapidez;
-        if(zona==1 || !hayMuroOscuro(nx, nz)){
+        if(zona==1){
             *px=nx;
             *pz=nz;
+        }else{
+            if(!hayMuroOscuro(nx, *pz)) *px=nx;
+            if(!hayMuroOscuro(*px, nz)) *pz=nz;
         }
     }
 }
@@ -2577,7 +2580,7 @@ void timerJuego(int valor){
                     if(actual->aturdidoTimer<0.0f) actual->aturdidoTimer=0.0f;
                     redibujo=1;
                 }else{
-                    float rapidez=enteOscSalaActivo ? 0.011f : 0.020f;
+                    float rapidez=enteOscSalaActivo ? 0.016f : 0.026f;
                     float dx=camX-actual->x;
                     float dz=camZ-actual->z;
                     float dist=sqrtf(dx*dx+dz*dz);
@@ -2607,7 +2610,7 @@ void timerJuego(int valor){
                 float dx=camX-enteOscSalaX;
                 float dz=camZ-enteOscSalaZ;
                 float dist=sqrtf(dx*dx+dz*dz);
-                avanzarConGrafo(1, &enteOscSalaX, &enteOscSalaZ, camX, camZ, 0.022f);
+                avanzarConGrafo(1, &enteOscSalaX, &enteOscSalaZ, camX, camZ, 0.030f);
                 enteOscSalaFase+=0.12f;
                 redibujo=1;
 

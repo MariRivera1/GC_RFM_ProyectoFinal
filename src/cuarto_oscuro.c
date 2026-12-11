@@ -390,12 +390,12 @@ void avanzarRev(void){
         ActExpEspej();
         abrirDialogo("EL REFLEJO (1/3)",
                      "¿Todavia no lo entiendes?",
-                     "Haz clic o pulsa [Enter] para seguir escuchando.", 1);
+                     "Haz clic o pulsa [Enter] para seguir.", 1);
     }else if(pasoRevelacion==2){
         ActExpEspej();
         abrirDialogo("EL REFLEJO (2/3)",
                      "Yo soy tu... la parte que intentaste silenciar.",
-                     "Haz clic o pulsa [Enter] para mirar de frente.", 1);
+                     "Haz clic o pulsa [Enter] para seguir.", 1);
     }else if(pasoRevelacion==3){
         ActExpEspej();
         abrirDialogo("EL REFLEJO (3/3)",
