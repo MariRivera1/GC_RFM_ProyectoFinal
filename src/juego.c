@@ -95,8 +95,8 @@ int mousePresionadoJuego=0, prevMouseXJuego=0, prevMouseYJuego=0;
 //vida, energia, cierre y efectos en pantalla
 int vidaJugador=100; //Es la salud (HP) de la barra roja
 int maxvidaJugador=100;
-int vidasJugador=1; //Son las vidas
-int maxVidasJugador=1;
+int vidasJugador=2; //Son las vidas
+int maxVidasJugador=2;
 int librosJugador=3; //libros jugador--- vida intelectual
 int maxLibrosJugador=3;//Representa la cordura o resistencia mental frente a los acertijos y al libro maldito.
 int energiaJugador=100; //Es la energía (EN) para usar el Darkhold no exceder el uso
@@ -2594,7 +2594,7 @@ void timerJuego(int valor){
                         actual->x=-2.85f;
                         actual->z=-tamSala+0.35f;
                         actual->aturdidoTimer=2.2f;
-                        registrarGolpeJugador(10, "La sombra de la grieta te alcanzo (-10 HP).");
+                        registrarGolpeJugador(20, "La sombra de la grieta te alcanzo (-20 HP).");
                     }
                 }
             }
@@ -2618,7 +2618,7 @@ void timerJuego(int valor){
                     enteOscSalaX=0.0f;
                     enteOscSalaZ=tamSala-0.75f;
                     enteOscSalaAturdido=2.2f;
-                    registrarGolpeJugador(10, "La figura oscura te golpeo (-10 HP).");
+                    registrarGolpeJugador(15, "La figura oscura te golpeo (-15 HP).");
                 }
             }
         }
@@ -2649,7 +2649,7 @@ void timerJuego(int valor){
                 enteOscX=0.0f;
                 enteOscZ=6.8f;
                 enteOscAturdido=2.4f;
-                registrarGolpeJugador(10, "La presencia de la penumbra te alcanzo (-10 HP).");
+                registrarGolpeJugador(20, "La presencia de la penumbra te alcanzo (-20 HP).");
             }
         }
     }
