@@ -1,14 +1,12 @@
-# Ejecutables y archivos compilados
-*.exe
+# Archivos objeto y temporales de compilación
 *.o
 *.obj
 *.out
+build/
 
-# Archivos comprimidos y temporales
+# Archivos temporales del sistema
 *.zip
 *.tmp
 *.log
 .DS_Store
-Thumbs.dbbuild/freeglut.dll
-build/
-bin/freeglut.dll
+Thumbs.db

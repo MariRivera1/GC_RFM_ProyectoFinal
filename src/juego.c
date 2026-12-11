@@ -93,13 +93,13 @@ int juegoPausado=0; //0 jugando, 1 pausado con [P]
 int mousePresionadoJuego=0, prevMouseXJuego=0, prevMouseYJuego=0;
 
 //vida, energia, cierre y efectos en pantalla
-int vidaJugador=100;
-int maxVidaJugador=100;
-int vidasJugador=3;
+int vidaJugador=100; //Es la salud (HP) de la barra roja
+int maxvidaJugador=100;
+int vidasJugador=2; //Son las vidas
 int maxVidasJugador=3;
-int librosJugador=3;
-int maxLibrosJugador=3;
-int energiaJugador=100;
+int librosJugador=3; //libros jugador--- vida intelectual
+int maxLibrosJugador=3;//Representa la cordura o resistencia mental frente a los acertijos y al libro maldito.
+int energiaJugador=100; //Es la energía (EN) para usar el Darkhold no exceder el uso
 int maxEnergiaJugador=100;
 int juegoTerminado=0; //0 jugando, 1 gano, -1 murio
 int pantallaGanastePaso=0; //1 caen cadenas, 2 imagen final y botones
@@ -646,7 +646,7 @@ void reiniciarJuego(void){
     juegoPausado=0;
     mousePresionadoJuego=0; prevMouseXJuego=0; prevMouseYJuego=0;
 
-    vidaJugador=maxVidaJugador;
+    vidaJugador=maxvidaJugador;
     vidasJugador=maxVidasJugador;
     librosJugador=maxLibrosJugador;
     energiaJugador=maxEnergiaJugador;
@@ -812,7 +812,7 @@ void registrarGolpeJugador(int dano, const char *motivo){
     if(vidaJugador==0 || energiaJugador==0){
         if(vidasJugador>1){
             vidasJugador--;
-            vidaJugador=maxVidaJugador;
+            vidaJugador=maxvidaJugador;
             energiaJugador=maxEnergiaJugador;
             encolarAviso("Respiras hondo y recuperas fuerzas por poco.");
         }else{
@@ -1426,7 +1426,7 @@ void dibujarHUD(void){
 
     rect2D(vx-2.0f, vy-2.0f, vw+4.0f, vh+4.0f, 0.12f, 0.08f, 0.14f);
     rect2D(vx, vy, vw, vh, 0.25f, 0.08f, 0.10f);
-    float ratio=(float)vidaJugador/(float)maxVidaJugador;
+    float ratio=(float)vidaJugador/(float)maxvidaJugador;
     if(ratio<0.0f) ratio=0.0f;
     rect2D(vx, vy, vw*ratio, vh, 0.85f, 0.18f, 0.24f);
     borde(vx, vy, vw, vh, 0.92f, 0.88f, 0.95f, 1.5f);
