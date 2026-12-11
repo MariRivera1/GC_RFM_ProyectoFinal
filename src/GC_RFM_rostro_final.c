@@ -23,6 +23,7 @@ los puntos de la funcion aplicarExpresion. Asi mismo le pedi a la IA puntos de Z
 #define TEX_WIDTH 64
 #define TEX_HEIGHT 64
 static GLuint textura_id=0;
+static int expresionActivaEspejo=0;
 
 typedef struct{ //id, nombre y coordenadas
     int id;
@@ -916,7 +917,7 @@ void keyboard02(unsigned char key,int x,int y){
     glutPostRedisplay();
 }
 
-void mouse(int boton,int estado,int x,int y){
+void mouseRostro(int boton,int estado,int x,int y){
     if(boton==GLUT_LEFT_BUTTON){//control click izq
         if(estado==GLUT_DOWN){
             mousePresionado=1;//al presionar se activa y se guarda la posi inicial
@@ -936,7 +937,7 @@ void mouse(int boton,int estado,int x,int y){
     }
 }
 
-void mouseMov(int x,int y){
+void mouseMovRostro(int x,int y){
     if(mousePresionado){//solo gira si el clic izquierdo sigue sostenido
         rotY+=(float)(x-prevMouseX)*0.45f;//gira la cara a los lados segun la distancia horizontal que arrastraste el raton
         rotX+=(float)(y-prevMouseY)*0.45f;//0.45f giro de 45° suave
@@ -975,7 +976,101 @@ void reshape(int w,int h){
     glMatrixMode(GL_MODELVIEW);
 }
 
-int main(int argc,char** argv){
+static int rostroVillanoListo=0;
+void establecerExpresionVillanoEspejo(int exp) {
+    expresionActivaEspejo = exp;
+    aplicarExpresion(expresionActivaEspejo);
+}
+
+void dibujarRostroVillanoEspejo(void) {
+    if (!rostroVillanoListo) {
+        if (!cargarVertices("vertices.txt")) {
+            return;
+        }
+        cargar_textura();
+        rostroVillanoListo=1;
+    }
+    aplicarExpresion(expresionActivaEspejo);
+    
+    calcularNormalesSuaves();
+
+    glPushMatrix();
+        //Ajusta escala y posicion para encajar dentro del marco del espejo
+        glTranslatef(0.0f, -0.03f, 0.05f);
+        glScalef(0.78f, 0.78f, 0.78f);
+
+        glEnable(GL_LIGHTING);
+        glEnable(GL_LIGHT0);
+        glEnable(GL_TEXTURE_2D);
+        glBindTexture(GL_TEXTURE_2D, textura_id);
+        glTexEnvf(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+
+        glBegin(GL_TRIANGLES);
+        for (int i=0; i<totalTriangulos; i++) {
+            int a=triangulos[i][0];
+            int b=triangulos[i][1];
+            int c=triangulos[i][2];
+
+            if(esTrianguloLabioSup(a, b, c)) {
+                glMaterialfv(GL_FRONT, GL_AMBIENT, mat_labio_sup_ambient);
+                glMaterialfv(GL_FRONT, GL_DIFFUSE, mat_labio_sup_diffuse);
+                glMaterialfv(GL_FRONT, GL_SPECULAR, mat_labio_sup_specular);
+                glMaterialfv(GL_FRONT, GL_SHININESS, mat_labio_sup_shininess);
+            } else if(esTrianguloLabioInf(a, b, c)) {
+                glMaterialfv(GL_FRONT, GL_AMBIENT, mat_labio_inf_ambient);
+                glMaterialfv(GL_FRONT, GL_DIFFUSE, mat_labio_inf_diffuse);
+                glMaterialfv(GL_FRONT, GL_SPECULAR, mat_labio_inf_specular);
+                glMaterialfv(GL_FRONT, GL_SHININESS, mat_labio_inf_shininess);
+            } else if(esTrianguloOjo(a, b, c)) {
+                glMaterialfv(GL_FRONT, GL_AMBIENT, mat_ojo_ambient);
+                glMaterialfv(GL_FRONT, GL_DIFFUSE, mat_ojo_diffuse);
+                glMaterialfv(GL_FRONT, GL_SPECULAR, mat_ojo_specular);
+                glMaterialfv(GL_FRONT, GL_SHININESS, mat_ojo_shininess);
+            } else if(esTrianguloCeja(a, b, c)) {
+                glMaterialfv(GL_FRONT, GL_AMBIENT, mat_ceja_ambient);
+                glMaterialfv(GL_FRONT, GL_DIFFUSE, mat_ceja_diffuse);
+                glMaterialfv(GL_FRONT, GL_SPECULAR, mat_ceja_specular);
+                glMaterialfv(GL_FRONT, GL_SHININESS, mat_ceja_shininess);
+            } else {
+                glMaterialfv(GL_FRONT, GL_AMBIENT, mat_piel_ambient);
+                glMaterialfv(GL_FRONT, GL_DIFFUSE, mat_piel_diffuse);
+                glMaterialfv(GL_FRONT, GL_SPECULAR, mat_piel_specular);
+                glMaterialfv(GL_FRONT, GL_SHININESS, mat_piel_shininess);
+            }
+
+            glNormal3fv(normalesVertices[a]);
+            glTexCoord2f(vertices[a].u, vertices[a].v);
+            glVertex3f(vertices[a].x, vertices[a].y, vertices[a].z);
+
+            glNormal3fv(normalesVertices[b]);
+            glTexCoord2f(vertices[b].u, vertices[b].v);
+            glVertex3f(vertices[b].x, vertices[b].y, vertices[b].z);
+
+            glNormal3fv(normalesVertices[c]);
+            glTexCoord2f(vertices[c].u, vertices[c].v);
+            glVertex3f(vertices[c].x, vertices[c].y, vertices[c].z);
+        }
+        glEnd();
+
+        glDisable(GL_TEXTURE_2D);
+        sombreado();
+
+        float ojoIzqX=(vertices[24].x + vertices[25].x + vertices[26].x + vertices[27].x + vertices[28].x + vertices[29].x) / 6.0f - 0.012f;
+        float ojoIzqY=(vertices[24].y + vertices[25].y + vertices[26].y + vertices[27].y + vertices[28].y + vertices[29].y) / 6.0f;
+        float ojoIzqZ=(vertices[24].z + vertices[25].z + vertices[26].z + vertices[27].z + vertices[28].z + vertices[29].z) / 6.0f;
+
+        float ojoDerX=(vertices[30].x + vertices[31].x + vertices[32].x + vertices[33].x + vertices[34].x + vertices[35].x) / 6.0f + 0.012f;
+        float ojoDerY=(vertices[30].y + vertices[31].y + vertices[32].y + vertices[33].y + vertices[34].y + vertices[35].y) / 6.0f;
+        float ojoDerZ=(vertices[30].z + vertices[31].z + vertices[32].z + vertices[33].z + vertices[34].z + vertices[35].z) / 6.0f;
+
+        dibujarIrisRedondo(ojoIzqX, ojoIzqY, ojoIzqZ, 0.048f, 0.022f);
+        dibujarIrisRedondo(ojoDerX, ojoDerY, ojoDerZ, 0.048f, 0.022f);
+        dibujarTiara();
+
+    glPopMatrix();
+}
+
+int main_rostro_solitario(int argc,char** argv){
     //carga txt
     if(!cargarVertices("vertices.txt")){
         printf("Error: No se pudo leer 'vertices.txt'. Debe tener 65 puntos.\n");
@@ -1011,8 +1106,8 @@ int main(int argc,char** argv){
     glutDisplayFunc(display);//renderizado
     glutSpecialFunc(keyboard01);
     glutKeyboardFunc(keyboard02);
-    glutMouseFunc(mouse);
-    glutMotionFunc(mouseMov);
+    glutMouseFunc(mouseRostro);
+    glutMotionFunc(mouseMovRostro);
 
     printf("   ROSTROS \n");
     printf("...........................................\n");

@@ -1,0 +1,12 @@
+# Archivos objeto y temporales de compilación
+*.o
+*.obj
+*.out
+build/
+
+# Archivos temporales del sistema
+*.zip
+*.tmp
+*.log
+.DS_Store
+Thumbs.db
