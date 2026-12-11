@@ -96,7 +96,7 @@ int mousePresionadoJuego=0, prevMouseXJuego=0, prevMouseYJuego=0;
 int vidaJugador=100; //Es la salud (HP) de la barra roja
 int maxvidaJugador=100;
 int vidasJugador=1; //Son las vidas
-int maxVidasJugador=2;
+int maxVidasJugador=1;
 int librosJugador=3; //libros jugador--- vida intelectual
 int maxLibrosJugador=3;//Representa la cordura o resistencia mental frente a los acertijos y al libro maldito.
 int energiaJugador=100; //Es la energía (EN) para usar el Darkhold no exceder el uso
